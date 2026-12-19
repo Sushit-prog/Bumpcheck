@@ -14,10 +14,10 @@ jobs:
           - ubuntu-latest
           - windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@29b21a839666e60d6a2015b4010b35b7911d3590 # v7.6
         with:
           python-version: "3.11"
 
@@ -35,3 +35,44 @@ jobs:
 
       - name: Test
         run: uv run pytest
+
+  action-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@29b21a839666e60d6a2015b4010b35b7911d3590 # v7.6
+        with:
+          python-version: "3.11"
+
+      - name: Build wheel from the current commit
+        run: uv build --wheel --out-dir dist-e2e
+
+      - name: Install the built wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          wheel="$(ls dist-e2e/*.whl)"
+          uv tool install --force "$wheel"
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+
+      - name: Run BumpCheck against the consumer fixture
+        shell: bash
+        run: |
+          set +e
+          bumpcheck check tests/fixtures/action_repo/head \
+            tests/fixtures/action_repo/base/requirements.txt \
+            tests/fixtures/action_repo/head/requirements.txt \
+            --kind requirements \
+            --format markdown \
+            --fail-on REVIEW > report.md
+          status=$?
+          set -e
+          cat report.md
+          if [ "$status" -ne 1 ]; then
+            echo "expected exit 1 for LIKELY_BREAKING, got $status"
+            exit 1
+          fi
+          grep -q '## BumpCheck: LIKELY_BREAKING' report.md
+          grep -q 'R4' report.md

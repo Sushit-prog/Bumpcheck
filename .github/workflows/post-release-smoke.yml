@@ -1,0 +1,81 @@
+name: Post-release smoke
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published bumpcheck-py version to smoke test.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@29b21a839666e60d6a2015b4010b35b7911d3590 # v7.6
+        with:
+          python-version: "3.11"
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-${RELEASE_TAG#v}}"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve a published version."
+            exit 2
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install the published package from PyPI
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          uv tool install --force "bumpcheck-py==${VERSION}"
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+
+      - name: Verify the installed version
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          installed="$(bumpcheck --version)"
+          echo "installed: $installed"
+          if [ "$installed" != "$VERSION" ]; then
+            echo "::error::Installed version $installed does not match $VERSION"
+            exit 1
+          fi
+
+      - name: Run BumpCheck against the consumer fixture
+        shell: bash
+        run: |
+          set +e
+          bumpcheck check tests/fixtures/action_repo/head \
+            tests/fixtures/action_repo/base/requirements.txt \
+            tests/fixtures/action_repo/head/requirements.txt \
+            --kind requirements \
+            --format markdown \
+            --fail-on REVIEW > report.md
+          status=$?
+          set -e
+          cat report.md
+          if [ "$status" -ne 1 ]; then
+            echo "expected exit 1 for LIKELY_BREAKING, got $status"
+            exit 1
+          fi
+          grep -q '## BumpCheck: LIKELY_BREAKING' report.md
+          grep -q 'R4' report.md
