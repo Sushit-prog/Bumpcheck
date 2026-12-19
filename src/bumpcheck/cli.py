@@ -14,6 +14,11 @@ from bumpcheck import __version__
 from bumpcheck.apidiff import ApiDiffResult, diff_versions
 from bumpcheck.bench.eval import evaluate as run_eval
 from bumpcheck.bench.eval import load_results
+from bumpcheck.bench.freeze import (
+    FREEZE_FILENAME,
+    freeze_summary,
+    write_freeze,
+)
 from bumpcheck.bench.gate import render_gate, run_gate
 from bumpcheck.bench.github import GitHubClient, GitHubError, RateLimitWaitTooLong
 from bumpcheck.bench.inspect_case import MAX_PYPI_LOOKUPS, redact, run_inspect_batch
@@ -25,6 +30,7 @@ from bumpcheck.bench.labels import (
     load_labels,
     run_label_loop,
 )
+from bumpcheck.bench.merge import merge_into_dev as run_merge_into_dev
 from bumpcheck.bench.mine import mine as run_mine
 from bumpcheck.bench.report import write_report
 from bumpcheck.bench.snapshot import directory_size, snapshot_case, snapshot_path
@@ -489,6 +495,63 @@ def bench_mine(
         raise typer.Exit(code=2) from exc
     if code:
         raise typer.Exit(code=code)
+
+
+@bench_app.command("freeze")
+def bench_freeze(
+    dir: Path = typer.Option(
+        ...,
+        "--dir",
+        help="Benchmark directory containing candidates.jsonl and labels.jsonl.",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Overwrite an existing FREEZE.json.",
+    ),
+) -> None:
+    """Write FREEZE.json with split repos, data hashes and pipeline hashes."""
+    try:
+        manifest = write_freeze(dir, force=force)
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"wrote {dir / FREEZE_FILENAME}")
+    for line in freeze_summary(manifest):
+        typer.echo(line)
+
+
+@bench_app.command("merge-into-dev")
+def bench_merge_into_dev(
+    source: list[Path] = typer.Option(
+        ...,
+        "--from",
+        help="Benchmark directory to copy from; repeatable.",
+    ),
+    into: Path = typer.Option(
+        ...,
+        "--into",
+        help="Destination benchmark directory that receives the dev pool.",
+    ),
+) -> None:
+    """Copy candidates, labels and snapshots from other directories into dev."""
+    try:
+        report = run_merge_into_dev(source, into)
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+
+    def counts_text(counts: dict[str, int]) -> str:
+        return " ".join(f"{key}={value}" for key, value in counts.items())
+
+    typer.echo(f"before: {counts_text(report.before)}")
+    for item in report.source_reports:
+        typer.echo(
+            f"source {item['source']}: candidates={item['candidates']} "
+            f"labels={item['labels']} snapshots={item['snapshots']} "
+            f"skipped_candidates={item['skipped_candidates']}"
+        )
+    typer.echo(f"after: {counts_text(report.after)}")
 
 
 @bench_app.command("label")
