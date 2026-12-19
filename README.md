@@ -4,7 +4,7 @@
 
 It combines **lockfile analysis, public API diffing, static usage tracing, Python-version compatibility checks, and rule-based risk classification** to turn dependency bumps into actionable compatibility verdicts.
 
-> **Status:** Early development — `v0.1.2`
+> **Status:** Early development — `v0.1.3`
 
 ---
 
@@ -180,11 +180,14 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           lockfile: uv.lock
           fail-on: REVIEW
+          fail-on-unknown: "true"
 ```
 
-The action compares the base and PR versions of the lockfile, generates a Markdown report, uploads it as an artifact, and posts a sticky PR comment.
+The action compares the base and PR versions of the lockfile, generates a Markdown report, uploads it as an artifact, writes it to the job summary, and posts a sticky PR comment when the token allows it. It installs the published `bumpcheck-py` release with `uv tool install`, so the consumer repository does not need to be a uv project.
 
 The PR's Python code is **never executed**.
+
+Comments are best effort. Dependabot-triggered and fork pull requests usually receive a read-only `GITHUB_TOKEN`; in that case the comment step emits a warning annotation and the report is still available in the job summary and artifact.
 
 ### What happens on a pull request?
 
@@ -220,6 +223,7 @@ With:
 
 ```yaml
 fail-on: REVIEW
+fail-on-unknown: "true"
 ```
 
 the workflow fails for:
@@ -237,6 +241,12 @@ SAFE
 ```
 
 to pass.
+
+`--fail-on` compares only `SAFE`, `REVIEW`, and `LIKELY_BREAKING`. `UNKNOWN` is controlled separately:
+
+- `fail-on-unknown: "true"` (the default) fails on `UNKNOWN` at any `fail-on` threshold.
+- `fail-on-unknown: "false"` lets `UNKNOWN` pass.
+- `fail-on: UNKNOWN` is an alias for `fail-on: REVIEW` that implies `fail-on-unknown: "true"`.
 
 ---
 
@@ -403,6 +413,12 @@ LIKELY_BREAKING > REVIEW > UNKNOWN > SAFE
 
 Therefore, an `UNKNOWN` dependency bump prevents an overall `SAFE` result.
 
+## Pipeline version
+
+`PIPELINE_VERSION` identifies the behavior that produced a verdict. It is independent of the package version. Bump it whenever a change can alter a verdict: rule selection, severity mapping, usage matching or confidence, Python-support handling, dependency-conflict checks, or verdict combination.
+
+`tests/test_pipeline_golden.py` hashes the verdicts produced by the offline regression fixtures and compares them with `PIPELINE_GOLDEN_VERDICTS_SHA256`, stored next to `PIPELINE_VERSION`. If a verdict changes without both golden constants being updated, the test fails.
+
 ---
 
 # What `SAFE` Does and Does Not Mean
@@ -543,11 +559,14 @@ Inputs:
 | Input | Default | Description |
 |---|---|---|
 | `github-token` | — | GitHub authentication |
-| `lockfile` | `uv.lock` | Lockfile to analyze |
-| `lock-kind` | auto | Lockfile type |
-| `fail-on` | `REVIEW` | Failure threshold |
-| `comment` | `true` | Post PR comment |
-| `artifact-name` | — | Artifact name |
+| `lockfile` | `uv.lock` | Lockfile to analyze; relative, no `..` |
+| `lock-kind` | auto | `uv.lock`, `poetry.lock`, or `requirements` |
+| `fail-on` | `REVIEW` | Failure threshold for SAFE/REVIEW/LIKELY_BREAKING |
+| `fail-on-unknown` | `true` | Fail when the overall verdict is `UNKNOWN` |
+| `comment` | `true` | Post PR comment when the token allows it |
+| `artifact-name` | `bumpcheck-report` | Artifact name |
+| `bumpcheck-version` | pinned published release | `bumpcheck-py` version installed with `uv tool install` |
+| `cache-max-mb` | `500` | Approximate API-diff cache size cap in MiB |
 
 Outputs:
 
@@ -564,6 +583,14 @@ permissions:
   contents: read
   pull-requests: write
 ```
+
+The action checks out the base ref with `fetch-depth: 1` and the PR head into a separate `.bumpcheck/head` directory. It skips with a warning when the configured lockfile is missing from both checkouts, skips when the lockfile is unchanged, and caps the persisted API-diff cache with an oldest-first trim.
+
+Cached wheels are stored with their sha256 digest and verified when read from the cache. Cache entries written before this check have no digest marker and are accepted as legacy entries so offline caches keep working.
+
+### `pull_request_target` risks
+
+Do not use `pull_request_target` by default. It runs in the base repository context with a write-capable token, and it can expose secrets to code from a fork. BumpCheck is designed to be used with the normal `pull_request` event; Dependabot and fork PRs get a read-only token, and the report still reaches the job summary and artifact. If you enable `pull_request_target`, you are responsible for checking out and executing only trusted refs.
 
 ---
 
@@ -781,7 +808,7 @@ These limitations are surfaced as analysis risks rather than silently ignored.
 
 # Project Status
 
-**Early development — `v0.1.2`**
+**Early development — `v0.1.3`**
 
 The current release focuses on establishing a conservative dependency-safety pipeline combining:
 
