@@ -603,6 +603,11 @@ def bench_label(
         "--round1-label",
         help="For round 2+, restrict the pool to this round-1 label.",
     ),
+    annotator: str | None = typer.Option(
+        None,
+        "--annotator",
+        help="Optional annotator name stored with each saved label.",
+    ),
 ) -> None:
     """Hand-label mined candidates as BROKE, OK or EXCLUDE."""
     if relabel and not case:
@@ -627,6 +632,7 @@ def bench_label(
             show_suggestion=show_suggestion,
             also_dirs=also_dir,
             round1_label=round1_label.value if round1_label is not None else None,
+            annotator=annotator,
         )
     except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
@@ -770,10 +776,15 @@ def bench_label_import(
         "--replace",
         help="Replace an existing label when the worksheet has a different label.",
     ),
+    annotator: str | None = typer.Option(
+        None,
+        "--annotator",
+        help="Optional annotator name for imported labels without an annotator column.",
+    ),
 ) -> None:
     """Validate and import a filled label worksheet."""
     try:
-        counts = import_worksheet(dir, source, round=round, replace=replace)
+        counts = import_worksheet(dir, source, round=round, replace=replace, annotator=annotator)
     except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc

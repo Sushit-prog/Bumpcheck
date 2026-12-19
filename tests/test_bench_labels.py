@@ -998,3 +998,52 @@ def test_relabel_history_append_failure_warns_and_keeps_saved_label(tmp_path: Pa
     assert "warning: could not append label history" in _text(output)
     stored = load_labels(directory / "labels.jsonl")[("acme/widgets#1", 1)]
     assert stored.exclude_reason == "preexisting_failure"
+
+
+def test_old_labels_without_annotator_or_timestamp_still_load() -> None:
+    label = Label.model_validate(
+        {
+            "case_id": "a/b#1",
+            "round": 1,
+            "label": "OK",
+            "labeled_on": "2026-03-15",
+        }
+    )
+    assert label.annotator is None
+    assert label.labeled_at is None
+
+
+def test_label_loop_writes_annotator_and_utc_timestamp(tmp_path: Path) -> None:
+    directory = _setup(tmp_path, [_candidate()])
+    output, collect = _collector()
+    script = ScriptedInput(["b", "api_break", "log_names_package", "ImportError", "", "", "q"])
+    run_label_loop(
+        directory,
+        input_fn=script,
+        output=collect,
+        today=lambda: FIXED,
+        annotator="alice",
+        now=lambda: "2026-03-15T12:30:00+00:00",
+    )
+
+    label = load_labels(directory / "labels.jsonl")[("acme/widgets#1", 1)]
+    assert label.annotator == "alice"
+    assert label.labeled_at == "2026-03-15T12:30:00+00:00"
+    assert "saved BROKE" in _text(output)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["2026-03-15T12:30:00", "2026-03-15T12:30:00+02:00", "not-a-date"],
+)
+def test_label_rejects_non_utc_timestamp(value: str) -> None:
+    with pytest.raises(ValidationError, match="labeled_at must be a UTC ISO timestamp"):
+        Label.model_validate(
+            {
+                "case_id": "a/b#1",
+                "round": 1,
+                "label": "OK",
+                "labeled_on": "2026-03-15",
+                "labeled_at": value,
+            }
+        )

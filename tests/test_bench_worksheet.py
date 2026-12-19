@@ -406,3 +406,59 @@ def test_cli_relabel_export_and_guard(tmp_path: Path) -> None:
     )
     assert blocked.exit_code == 2
     assert "relabel guard: 7-day wait not met" in blocked.output
+
+
+def test_import_worksheet_writes_annotator_and_timestamp(tmp_path: Path) -> None:
+    directory = _setup(tmp_path, [_candidate("acme/a#1"), _candidate("acme/b#2")])
+    source = tmp_path / "filled.csv"
+    _write_rows(
+        source,
+        [
+            _blank_row("acme/a#1") | {"label": "OK"},
+            _blank_row("acme/b#2")
+            | {
+                "label": "OK",
+                "annotator": "row-annotator",
+                "labeled_at": "2026-03-15T10:00:00Z",
+            },
+        ],
+    )
+
+    counts = import_worksheet(
+        directory,
+        source,
+        annotator="cli-annotator",
+        now=lambda: "2026-03-15T09:00:00+00:00",
+    )
+
+    assert counts["imported"] == 2
+    labels = load_labels(directory / "labels.jsonl")
+    assert labels[("acme/a#1", 1)].annotator == "cli-annotator"
+    assert labels[("acme/a#1", 1)].labeled_at == "2026-03-15T09:00:00+00:00"
+    assert labels[("acme/b#2", 1)].annotator == "row-annotator"
+    assert labels[("acme/b#2", 1)].labeled_at == "2026-03-15T10:00:00Z"
+
+
+def test_cli_label_import_accepts_annotator(tmp_path: Path) -> None:
+    directory = _setup(tmp_path, [_candidate("acme/a#1")])
+    source = tmp_path / "filled.csv"
+    _write_rows(source, [_blank_row("acme/a#1") | {"label": "OK"}])
+
+    result = runner.invoke(
+        app,
+        [
+            "bench",
+            "label-import",
+            "--dir",
+            str(directory),
+            "--from",
+            str(source),
+            "--annotator",
+            "alice",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    label = load_labels(directory / "labels.jsonl")[("acme/a#1", 1)]
+    assert label.annotator == "alice"
+    assert label.labeled_at is not None

@@ -73,6 +73,24 @@ class Label(BaseModel):
     exclude_reason: ExcludeReason | None = None
     labeled_on: date
     notes: str = ""
+    labeled_at: str | None = None
+    annotator: str | None = None
+
+    @field_validator("labeled_at")
+    @classmethod
+    def _utc_timestamp(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("labeled_at must be a UTC ISO timestamp") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
+            raise ValueError("labeled_at must be a UTC ISO timestamp")
+        return text
 
     @field_validator("round")
     @classmethod
@@ -522,6 +540,8 @@ def _build_label(
     input_fn: Callable[[str], str],
     output: Callable[[str], None],
     today: Callable[[], date],
+    annotator: str | None = None,
+    now: Callable[[], str] = _utc_now,
 ) -> Label | None:
     if choice == "b":
         category = _ask_choice("break_category", BREAK_CATEGORIES, input_fn, output)
@@ -537,6 +557,8 @@ def _build_label(
             evidence=evidence,
             labeled_on=today(),
             notes=notes,
+            labeled_at=now(),
+            annotator=annotator,
         )
     if choice == "o":
         if input_fn("confirm OK? [y/N]: ").strip().lower() != "y":
@@ -545,7 +567,14 @@ def _build_label(
         if candidate.get("merged") is not True or candidate.get("ci_summary") != "all_passed":
             output("OK requires a merged PR with ci_summary all_passed; use [x] exclude instead.")
             return None
-        return Label(case_id=case_id, round=round, label="OK", labeled_on=today())
+        return Label(
+            case_id=case_id,
+            round=round,
+            label="OK",
+            labeled_on=today(),
+            labeled_at=now(),
+            annotator=annotator,
+        )
     reason = _ask_choice("exclude_reason", EXCLUDE_REASONS, input_fn, output)
     evidence = _ask_multiline("evidence", input_fn, output)
     return Label(
@@ -555,6 +584,8 @@ def _build_label(
         exclude_reason=reason,  # type: ignore[arg-type]
         evidence=evidence,
         labeled_on=today(),
+        labeled_at=now(),
+        annotator=annotator,
     )
 
 
@@ -573,6 +604,8 @@ def run_label_loop(
     input_fn: Callable[[str], str] = input,
     output: Callable[[str], None] = _default_output,
     today: Callable[[], date] = date.today,
+    annotator: str | None = None,
+    now: Callable[[], str] = _utc_now,
 ) -> int:
     """Run the interactive labelling loop; all I/O is injectable."""
     if relabel and not requested_ids:
@@ -688,6 +721,8 @@ def run_label_loop(
                     input_fn=input_fn,
                     output=output,
                     today=today,
+                    annotator=annotator,
+                    now=now,
                 )
             except EOFError:
                 output("end of input")

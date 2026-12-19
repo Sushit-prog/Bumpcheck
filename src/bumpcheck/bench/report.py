@@ -4,19 +4,24 @@ from __future__ import annotations
 
 import json
 import math
+import random
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from packaging.version import InvalidVersion, Version
 
 from bumpcheck.baselines import semver_rule
 from bumpcheck.bench.eval import _label_records, correctness_flags
-from bumpcheck.bench.labels import load_candidates, load_labels
-from bumpcheck.verdict import Verdict
+from bumpcheck.bench.freeze import FreezeError, load_freeze
+from bumpcheck.bench.labels import compute_agreement, load_candidates, load_labels
+from bumpcheck.verdict import PIPELINE_VERSION, Verdict
 
 SYSTEMS = ("bumpcheck", "always_safe", "semver_rule")
 LABELS = ("BROKE", "OK")
+BOOTSTRAP_RESAMPLES = 1000
+BOOTSTRAP_SEED = 0
 
 
 def wilson(k: int, n: int, *, z: float = 1.96) -> tuple[float, float] | None:
@@ -102,40 +107,118 @@ def _rate_row(name: str, records: list[dict[str, Any]], predicate) -> str:
     return f"| {name} | {format_rate(k, len(records))} |"
 
 
-def _system_metrics(records: list[dict[str, Any]], system: str) -> list[tuple[str, str]]:
+def _metric_counts(records: list[dict[str, Any]], system: str) -> list[tuple[str, int, int]]:
     scored = [record for record in records if record.get("label") in {"BROKE", "OK"}]
     broke = [record for record in scored if record.get("label") == "BROKE"]
     safe_all = [record for record in scored if _verdict(record, system) == "SAFE"]
     safe_ok = [record for record in safe_all if record.get("label") == "OK"]
+    non_abstained = [record for record in scored if _verdict(record, system) != "UNKNOWN"]
+    correct_non_abstained = sum(
+        1
+        for record in non_abstained
+        if (record.get("label") == "BROKE" and _is_break_detected(record, system))
+        or (record.get("label") == "OK" and _verdict(record, system) == "SAFE")
+    )
     return [
         (
             "false-safe rate",
-            format_rate(
-                sum(1 for record in broke if _verdict(record, system) == "SAFE"), len(broke)
-            ),
+            sum(1 for record in broke if _verdict(record, system) == "SAFE"),
+            len(broke),
         ),
         (
             "breakage recall",
-            format_rate(
-                sum(1 for record in broke if _is_break_detected(record, system)), len(broke)
-            ),
+            sum(1 for record in broke if _is_break_detected(record, system)),
+            len(broke),
         ),
-        ("SAFE precision", format_rate(len(safe_ok), len(safe_all))),
+        ("SAFE precision", len(safe_ok), len(safe_all)),
         (
             "abstention rate (UNKNOWN)",
-            format_rate(
-                sum(1 for record in scored if _verdict(record, system) == "UNKNOWN"),
-                len(scored),
-            ),
+            sum(1 for record in scored if _verdict(record, system) == "UNKNOWN"),
+            len(scored),
         ),
         (
             "LIKELY_BREAKING-only recall",
-            format_rate(
-                sum(1 for record in broke if _verdict(record, system) == "LIKELY_BREAKING"),
-                len(broke),
-            ),
+            sum(1 for record in broke if _verdict(record, system) == "LIKELY_BREAKING"),
+            len(broke),
         ),
+        ("non-abstained accuracy", correct_non_abstained, len(non_abstained)),
     ]
+
+
+def _system_metrics(records: list[dict[str, Any]], system: str) -> list[tuple[str, str]]:
+    return [(name, format_rate(k, n)) for name, k, n in _metric_counts(records, system)]
+
+
+def _percentile(values: list[float], fraction: float) -> float:
+    position = (len(values) - 1) * fraction
+    low = int(position)
+    high = min(low + 1, len(values) - 1)
+    weight = position - low
+    return values[low] * (1 - weight) + values[high] * weight
+
+
+def stratified_bootstrap_interval(
+    records: list[dict[str, Any]],
+    metric: Callable[[list[dict[str, Any]]], float | None],
+    *,
+    resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+    confidence: float = 0.95,
+) -> tuple[float, float] | None:
+    """Percentile bootstrap interval, stratified by split and label."""
+    if not records or resamples <= 0:
+        return None
+    strata: dict[tuple[str, str], list[int]] = {}
+    for index, record in enumerate(records):
+        key = (str(record.get("split") or ""), str(record.get("label") or ""))
+        strata.setdefault(key, []).append(index)
+    keys = sorted(strata)
+    rng = random.Random(seed)
+    values: list[float] = []
+    for _ in range(resamples):
+        sample: list[dict[str, Any]] = []
+        for key in keys:
+            bucket = strata[key]
+            sample.extend(records[bucket[rng.randrange(len(bucket))]] for _ in bucket)
+        value = metric(sample)
+        if value is not None:
+            values.append(value)
+    if not values:
+        return None
+    values.sort()
+    alpha = (1 - confidence) / 2
+    return _percentile(values, alpha), _percentile(values, 1 - alpha)
+
+
+def _metric_value(records: list[dict[str, Any]], system: str, metric_name: str) -> float | None:
+    for name, k, n in _metric_counts(records, system):
+        if name == metric_name:
+            return None if n == 0 else k / n
+    return None
+
+
+def _bootstrap_rate_cell(
+    records: list[dict[str, Any]],
+    system: str,
+    metric_name: str,
+    *,
+    resamples: int = BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+) -> str:
+    counts = {name: (k, n) for name, k, n in _metric_counts(records, system)}
+    k, n = counts[metric_name]
+    if n == 0:
+        return "0/0 (n/a)"
+    interval = stratified_bootstrap_interval(
+        records,
+        lambda sample: _metric_value(sample, system, metric_name),
+        resamples=resamples,
+        seed=seed,
+    )
+    if interval is None:
+        return f"{k}/{n} = {100 * k / n:.1f}% (n/a)"
+    low, high = interval
+    return f"{k}/{n} = {100 * k / n:.1f}% [{100 * low:.1f}, {100 * high:.1f}]"
 
 
 def _correctness_rows(records: list[dict[str, Any]]) -> list[list[str]]:
@@ -216,6 +299,90 @@ def _grouped_rates(records: list[dict[str, Any]], key: str) -> list[list[str]]:
             )
         rows.append(cells)
     return rows
+
+
+def _category_rows(records: list[dict[str, Any]]) -> list[list[str]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        if record.get("label") not in {"BROKE", "OK"}:
+            continue
+        value = str(record.get("break_category") or "none")
+        groups.setdefault(value, []).append(record)
+    rows: list[list[str]] = []
+    for value in sorted(groups):
+        group = groups[value]
+        broke = [record for record in group if record.get("label") == "BROKE"]
+        cells = [value, str(len(broke)), str(len(group) - len(broke))]
+        for system in SYSTEMS:
+            cells.append(
+                format_rate(
+                    sum(1 for record in broke if _verdict(record, system) == "SAFE"),
+                    len(broke),
+                )
+            )
+        for system in SYSTEMS:
+            cells.append(_bootstrap_rate_cell(group, system, "breakage recall"))
+        rows.append(cells)
+    return rows
+
+
+def _category_imbalance_warning(records: list[dict[str, Any]]) -> str | None:
+    broke = [record for record in records if record.get("label") == "BROKE"]
+    if not broke:
+        return None
+    counts = Counter(str(record.get("break_category") or "none") for record in broke)
+    category, count = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0]
+    share = count / len(broke)
+    if share > 0.6:
+        return (
+            f"> Warning: break category {category!r} is {100 * share:.1f}% of BROKE cases "
+            "(more than 60%)."
+        )
+    return None
+
+
+def _sampling_mix(candidates: dict[str, dict[str, Any]]) -> str:
+    sampled_counts = Counter(
+        str(candidate.get("sampled_by") or "any") for candidate in candidates.values()
+    )
+    sampled_order = ("any", "failure", "success")
+    return ", ".join(
+        [f"{key}={sampled_counts.get(key, 0)}" for key in sampled_order]
+        + [
+            f"{key}={sampled_counts[key]}"
+            for key in sorted(sampled_counts)
+            if key not in sampled_order
+        ]
+    )
+
+
+def _benchmark_header_details(
+    base: Path, candidates: dict[str, dict[str, Any]], labels: dict[tuple[str, int], Any]
+) -> list[str]:
+    try:
+        freeze = load_freeze(base)
+    except FreezeError:
+        freeze = None
+    benchmark_version = f"freeze v{freeze.get('version')}" if freeze is not None else "unfrozen"
+    pipeline_version = (
+        str(freeze.get("pipeline_version")) if freeze is not None else PIPELINE_VERSION
+    )
+    agreement = compute_agreement(labels)
+    kappa = agreement["kappa"]
+    kappa_text = "n/a" if kappa is None else f"{kappa:.3f}"
+    annotators = sorted({label.annotator for label in labels.values() if label.annotator})
+    annotator_text = ", ".join(annotators) if annotators else "unspecified"
+    generated = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return [
+        f"- benchmark version: {benchmark_version}",
+        f"- pipeline version: {pipeline_version}",
+        f"- generated at: {generated}",
+        f"- sampling: {_sampling_mix(candidates)}",
+        f"- labels: labeled={len(labels)}; annotators={annotator_text}; "
+        f"round-2 pairs={agreement['n']}; kappa={kappa_text}",
+        "- noisy-label warning: human labels are noisy; treat small differences as uncertain "
+        "unless round-2 relabel agreement supports them.",
+    ]
 
 
 def _load_excluded(path: Path) -> list[dict[str, Any]]:
@@ -306,10 +473,15 @@ def render_report(
     )
 
     lines = [f"# Benchmark report (split: {split})", ""]
+    lines.extend(_benchmark_header_details(base, candidates, labels))
+    lines.append("")
     if len(broke) < 30:
         lines.extend(["> n is small; do not quote these numbers publicly", ""])
     if len(fingerprints) > 1:
         lines.extend([f"> Warning: mixed fingerprints: {', '.join(fingerprints)}", ""])
+    category_warning = _category_imbalance_warning(scored)
+    if category_warning:
+        lines.extend([category_warning, ""])
     lines.extend(
         [
             f"versions unavailable for {unavailable_versions} of {len(scored)} cases "
@@ -319,7 +491,11 @@ def render_report(
             "breakage recall = BROKE cases with REVIEW or LIKELY_BREAKING / all BROKE cases; "
             "SAFE precision = OK cases among SAFE verdicts; abstention rate (UNKNOWN) = UNKNOWN "
             "verdicts / all BROKE and OK cases; LIKELY_BREAKING-only recall uses only "
-            "LIKELY_BREAKING. Every rate is shown as raw k/n with a 95% Wilson interval. "
+            "LIKELY_BREAKING. Non-abstained accuracy = correct BROKE/OK verdicts among cases "
+            "with a non-UNKNOWN verdict. Every rate is shown as raw k/n with a 95% Wilson "
+            "interval. Bootstrap intervals are stratified by split and label, use a fixed "
+            "seed 0 and 1000 resamples; per-category recall columns use those bootstrap "
+            "intervals. "
             "Baselines are computed here from the same current-labeled cases: always_safe is "
             "SAFE by construction; semver_rule uses baselines.semver_rule, defined as "
             "'Review major bumps, plus minor bumps while the major version is zero.' Old/new "
@@ -341,6 +517,23 @@ def render_report(
     for index, name in enumerate(metric_names):
         rows.append([name, *[_system_metrics(selected, system)[index][1] for system in SYSTEMS]])
     lines.extend(["## Headline metrics", "", _table(["metric", *SYSTEMS], rows), ""])
+    bootstrap_names = [name for name, _, _ in _metric_counts(scored, SYSTEMS[0])]
+    bootstrap_rows = [
+        [
+            name,
+            *[_bootstrap_rate_cell(scored, system, name) for system in SYSTEMS],
+        ]
+        for name in bootstrap_names
+    ]
+    lines.extend(
+        [
+            "## Bootstrap confidence intervals "
+            "(95%, stratified by split and label; seed=0; B=1000)",
+            "",
+            _table(["metric", *SYSTEMS], bootstrap_rows),
+            "",
+        ]
+    )
     lines.extend(
         [
             "## Verdict and reason correctness (BumpCheck)",
@@ -423,7 +616,7 @@ def render_report(
         ]
     )
 
-    category_rows = _grouped_rates(selected, "break_category")
+    category_rows = _category_rows(selected)
     lines.extend(
         [
             "## Break categories",
@@ -436,6 +629,9 @@ def render_report(
                     "bumpcheck false-safe",
                     "always_safe false-safe",
                     "semver_rule false-safe",
+                    "bumpcheck recall",
+                    "always_safe recall",
+                    "semver_rule recall",
                 ],
                 category_rows,
             )
@@ -469,18 +665,7 @@ def render_report(
         )
 
     exclusion_counts = Counter(str(item.get("reason") or "other") for item in excluded)
-    sampled_counts = Counter(
-        str(candidate.get("sampled_by") or "any") for candidate in candidates.values()
-    )
-    sampled_order = ("any", "failure", "success")
-    sampled_mix = ", ".join(
-        [f"{key}={sampled_counts.get(key, 0)}" for key in sampled_order]
-        + [
-            f"{key}={sampled_counts[key]}"
-            for key in sorted(sampled_counts)
-            if key not in sampled_order
-        ]
-    )
+    sampled_mix = _sampling_mix(candidates)
     round2 = any(round_number >= 2 for _, round_number in labels)
     lines.extend(
         [

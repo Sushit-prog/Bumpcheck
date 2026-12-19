@@ -18,6 +18,7 @@ from bumpcheck.bench.labels import (
     LABEL_VALUES,
     Label,
     _format_validation_error,
+    _utc_now,
     check_relabel_gap,
     load_candidates,
     load_labels,
@@ -41,6 +42,8 @@ WORKSHEET_COLUMNS = (
     "evidence",
     "exclude_reason",
     "notes",
+    "annotator",
+    "labeled_at",
 )
 
 
@@ -75,6 +78,8 @@ def _write_worksheet_rows(
                     "evidence": "",
                     "exclude_reason": "",
                     "notes": "",
+                    "annotator": "",
+                    "labeled_at": "",
                 }
             )
 
@@ -162,6 +167,10 @@ def _append_history(path: Path, payload: dict[str, Any]) -> None:
         handle.flush()
 
 
+def _label_content(label: Label) -> dict[str, Any]:
+    return label.model_dump(exclude={"labeled_at"})
+
+
 def import_worksheet(
     directory: Path,
     source: Path,
@@ -169,6 +178,8 @@ def import_worksheet(
     round: int = 1,
     replace: bool = False,
     today: Callable[[], date] = date.today,
+    annotator: str | None = None,
+    now: Callable[[], str] = _utc_now,
 ) -> dict[str, int]:
     """Validate and import a filled worksheet into labels.jsonl."""
     if round < 1:
@@ -218,6 +229,8 @@ def import_worksheet(
                 exclude_reason = _optional_choice(
                     row.get("exclude_reason") or "", EXCLUDE_REASONS, "exclude_reason", line
                 )
+                row_annotator = (row.get("annotator") or "").strip()
+                row_labeled_at = (row.get("labeled_at") or "").strip()
                 label = Label(
                     case_id=case_id,
                     round=round,
@@ -228,12 +241,18 @@ def import_worksheet(
                     exclude_reason=exclude_reason,  # type: ignore[arg-type]
                     labeled_on=today(),
                     notes=(row.get("notes") or "").strip(),
+                    labeled_at=row_labeled_at or now(),
+                    annotator=row_annotator or annotator,
                 )
             except (ValidationError, ValueError) as exc:
                 errors.append(f"line {line}: {_format_validation_error(exc)}")
                 continue
             existing = labels.get(key)
-            if existing is not None and existing != label and not replace:
+            if (
+                existing is not None
+                and _label_content(existing) != _label_content(label)
+                and not replace
+            ):
                 errors.append(
                     f"line {line}: existing label differs for {case_id} in round {round}; "
                     "pass --replace to overwrite"
@@ -248,7 +267,7 @@ def import_worksheet(
     history_records: list[dict[str, Any]] = []
     for key, label in sorted(pending.items()):
         existing = labels.get(key)
-        if existing == label:
+        if existing is not None and _label_content(existing) == _label_content(label):
             unchanged += 1
             continue
         if existing is None:

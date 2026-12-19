@@ -646,3 +646,107 @@ def test_report_baseline_table_has_abstention_column(tmp_path: Path) -> None:
     assert (
         "| BROKE | 1/1 = 100.0% [20.7, 100.0] | 0/1 = 0.0% [0.0, 79.3] | 0/1 = 0.0% [0.0, 79.3] |"
     ) in text
+
+
+def test_bootstrap_interval_is_deterministic_and_stratified() -> None:
+    records = [
+        record("a", "BROKE", "SAFE"),
+        record("b", "BROKE", "REVIEW"),
+        record("c", "OK", "SAFE"),
+        record("d", "OK", "REVIEW"),
+    ]
+
+    def metric(sample: list[dict[str, Any]]) -> float | None:
+        return report._metric_value(sample, "bumpcheck", "false-safe rate")
+
+    first = report.stratified_bootstrap_interval(records, metric, seed=0, resamples=200)
+    second = report.stratified_bootstrap_interval(records, metric, seed=0, resamples=200)
+    assert first == second
+    assert first is not None
+    assert 0.0 <= first[0] <= first[1] <= 1.0
+
+
+def test_report_header_accuracy_and_bootstrap_section(tmp_path: Path) -> None:
+    directory = base_dir(
+        tmp_path,
+        (
+            label("a", "BROKE", category="api_break"),
+            label("b", "BROKE", category="api_break"),
+            label("c", "OK"),
+            label("d", "OK"),
+        ),
+    )
+    (tmp_path / "FREEZE.json").write_text(json.dumps({"version": 1}), encoding="utf-8")
+    records = [
+        record("a", "BROKE", "REVIEW", category="api_break"),
+        record("b", "BROKE", "UNKNOWN", category="api_break"),
+        record("c", "OK", "SAFE"),
+        record("d", "OK", "REVIEW"),
+    ]
+
+    text = report.render_report(directory, records, split="dev")
+
+    assert "- benchmark version: freeze v1" in text
+    assert "- pipeline version:" in text
+    assert "- generated at: " in text and "- sampling: " in text
+    assert "- labels: labeled=4;" in text
+    assert "- noisy-label warning:" in text
+    assert "| non-abstained accuracy | 2/3 = 66.7%" in text
+    bootstrap_section = text.split("## Bootstrap confidence intervals", 1)[1]
+    assert "(95%, stratified by split and label; seed=0; B=1000)" in bootstrap_section
+    assert "| false-safe rate |" in bootstrap_section
+    assert "| non-abstained accuracy |" in bootstrap_section
+
+
+def test_report_warns_when_one_break_category_dominates_broke_cases(tmp_path: Path) -> None:
+    directory = base_dir(
+        tmp_path,
+        (
+            label("a", "BROKE", category="api_break"),
+            label("b", "BROKE", category="api_break"),
+            label("c", "BROKE", category="api_break"),
+            label("d", "BROKE", category="behavioral"),
+            label("e", "OK"),
+        ),
+    )
+    records = [
+        record("a", "BROKE", "REVIEW", category="api_break"),
+        record("b", "BROKE", "SAFE", category="api_break"),
+        record("c", "BROKE", "UNKNOWN", category="api_break"),
+        record("d", "BROKE", "REVIEW", category="behavioral"),
+        record("e", "OK", "SAFE"),
+    ]
+
+    text = report.render_report(directory, records, split="dev")
+
+    assert "> Warning: break category 'api_break' is 75.0% of BROKE cases (more than 60%)." in text
+    category_section = text.split("## Break categories", 1)[1]
+    assert "| category | BROKE | OK |" in category_section
+    assert "bumpcheck recall" in category_section
+    assert "| api_break | 3 | 0 |" in category_section
+    assert "| behavioral | 1 | 0 |" in category_section
+    assert "3/3 = 100.0%" in category_section
+
+
+def test_report_does_not_warn_at_exactly_sixty_percent(tmp_path: Path) -> None:
+    directory = base_dir(
+        tmp_path,
+        (
+            label("a", "BROKE", category="api_break"),
+            label("b", "BROKE", category="api_break"),
+            label("c", "BROKE", category="api_break"),
+            label("d", "BROKE", category="behavioral"),
+            label("e", "BROKE", category="other"),
+        ),
+    )
+    records = [
+        record("a", "BROKE", "REVIEW", category="api_break"),
+        record("b", "BROKE", "REVIEW", category="api_break"),
+        record("c", "BROKE", "REVIEW", category="api_break"),
+        record("d", "BROKE", "REVIEW", category="behavioral"),
+        record("e", "BROKE", "REVIEW", category="other"),
+    ]
+
+    text = report.render_report(directory, records, split="dev")
+
+    assert "more than 60%" not in text
