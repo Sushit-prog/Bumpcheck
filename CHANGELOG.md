@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `bench gate` command and policy files for non-blocking benchmark regression checks.
+- CI accuracy gate job that evaluates the bootstrap benchmark split and reports policy failures without blocking the build.
+
 ## 0.1.3
 
 ### Added

@@ -14,6 +14,7 @@ from bumpcheck import __version__
 from bumpcheck.apidiff import ApiDiffResult, diff_versions
 from bumpcheck.bench.eval import evaluate as run_eval
 from bumpcheck.bench.eval import load_results
+from bumpcheck.bench.gate import render_gate, run_gate
 from bumpcheck.bench.github import GitHubClient, GitHubError, RateLimitWaitTooLong
 from bumpcheck.bench.inspect_case import MAX_PYPI_LOOKUPS, redact, run_inspect_batch
 from bumpcheck.bench.inspect_case import inspect_case as run_inspect
@@ -80,6 +81,11 @@ class SplitChoice(str, Enum):
     DEV = "dev"
     TEST = "test"
     ALL = "all"
+
+
+class GateFormat(str, Enum):
+    MARKDOWN = "markdown"
+    JSON = "json"
 
 
 def _version_callback(value: bool) -> None:
@@ -930,3 +936,46 @@ def bench_report(
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(text, nl=False)
+
+
+@bench_app.command("gate")
+def bench_gate(
+    dir: Path = typer.Option(
+        ...,
+        "--dir",
+        help="Directory containing candidates.jsonl, labels.jsonl and eval/results.jsonl.",
+    ),
+    split: SplitChoice = typer.Option(
+        SplitChoice.TEST,
+        "--split",
+        help="Which candidate split to check.",
+    ),
+    policy: Path | None = typer.Option(
+        None,
+        "--policy",
+        help="Gate policy JSON; defaults to <dir>/gate-policy.json when present.",
+    ),
+    output_format: GateFormat = typer.Option(
+        GateFormat.MARKDOWN,
+        "--format",
+        help="Gate output format.",
+    ),
+) -> None:
+    """Check benchmark results against a regression policy."""
+    try:
+        policy_path = policy
+        if policy_path is None:
+            default_policy = dir / "gate-policy.json"
+            policy_path = default_policy if default_policy.is_file() else None
+        result = run_gate(
+            dir,
+            split=split.value,
+            policy_path=policy_path,
+        )
+        text = render_gate(result, output_format=output_format.value)
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(text, nl=False)
+    if not result.passed:
+        raise typer.Exit(code=1)

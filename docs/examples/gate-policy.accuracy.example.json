@@ -1,0 +1,8 @@
+{
+  "min_broke": 5,
+  "min_ok": 10,
+  "max_false_safe": 0,
+  "max_errors": 0,
+  "require_current_fingerprint": true,
+  "expected_verdicts": {}
+}

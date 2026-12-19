@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from bumpcheck import cli
+from bumpcheck.bench.gate import GateCheck, GateResult
 from bumpcheck.bench.labels import load_labels
 from bumpcheck.bench.snapshot import case_slug
 from bumpcheck.cli import app
@@ -434,3 +435,46 @@ def test_bench_snapshot_redacts_failure_reason(tmp_path: Path, monkeypatch) -> N
     assert "secret" not in result.output
     assert "token=abc" not in result.output
     assert "***@" in result.output
+
+
+def _gate_result(*, passed: bool) -> GateResult:
+    return GateResult(
+        split="test",
+        policy_path=None,
+        policy={},
+        checks=(GateCheck("false_safe", passed, "checked"),),
+        metrics={"results": 1},
+    )
+
+
+def test_bench_gate_prints_report_and_exits_zero(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "run_gate", lambda *args, **kwargs: _gate_result(passed=True))
+
+    result = runner.invoke(app, ["bench", "gate", "--dir", str(tmp_path)])
+
+    assert result.exit_code == 0, result.output
+    assert "# Benchmark gate report" in result.output
+    assert "- passed: yes" in result.output
+
+
+def test_bench_gate_exits_one_when_policy_fails(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "run_gate", lambda *args, **kwargs: _gate_result(passed=False))
+
+    result = runner.invoke(app, ["bench", "gate", "--dir", str(tmp_path)])
+
+    assert result.exit_code == 1
+    assert "- passed: no" in result.output
+
+
+def test_bench_gate_exits_two_on_invalid_policy(tmp_path: Path) -> None:
+    directory = _base(tmp_path, labels=[_label("owner/repo#1", "OK")])
+    policy_path = directory / "gate-policy.json"
+    policy_path.write_text('{"unknown": 1}\n', encoding="utf-8")
+
+    result = runner.invoke(
+        app,
+        ["bench", "gate", "--dir", str(directory), "--policy", str(policy_path)],
+    )
+
+    assert result.exit_code == 2
+    assert "unknown policy keys: unknown" in result.output

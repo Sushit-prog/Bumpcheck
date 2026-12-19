@@ -674,6 +674,30 @@ The benchmark supports `dev`, `test`, and `all` splits.
 
 ---
 
+# Regression Gate
+
+CI runs a committed, synthetic dev-split regression gate:
+
+```bash
+uv run bumpcheck bench eval --dir bench/regression --split dev --force
+uv run bumpcheck bench gate --dir bench/regression --split dev --policy bench/regression/gate-policy.json
+```
+
+The dataset lives in `bench/regression/` (tracked candidates, labels, minimal snapshots, and a policy with pinned `expected_verdicts`). The gate fails on missing/stale results, ignored or disputed labels, evaluation errors, sample sizes below policy minimums, false-safe `BROKE` cases, and verdicts that differ from `expected_verdicts`. `UNKNOWN` is reported as abstention and is not counted as false-safe.
+
+## Accuracy gate (local, release-time)
+
+Run the real accuracy check locally before a release, against a held-out test split:
+
+```bash
+uv run bumpcheck bench eval --dir <heldout-bench-dir> --split test --force
+uv run bumpcheck bench gate --dir <heldout-bench-dir> --split test --policy <your-policy.json>
+```
+
+Use `--format json` for machine-readable output. Run this only before a release; do not tune rules against test-split failures. See `docs/examples/gate-policy.accuracy.example.json` for a policy template.
+
+---
+
 # Acceptance Tests
 
 Known breaking releases are listed in:
