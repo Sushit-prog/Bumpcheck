@@ -395,9 +395,9 @@ def test_round_two_pool_and_round1_label_flag(tmp_path: Path) -> None:
         _candidate("acme/widgets#3", pr_number=3),
     ]
     labels = [
-        _label("acme/widgets#1", 1, "BROKE"),
-        _label("acme/widgets#2", 1, "OK"),
-        _label("acme/widgets#3", 1, "EXCLUDE"),
+        _label("acme/widgets#1", 1, "BROKE", labeled_on=date(2026, 3, 1)),
+        _label("acme/widgets#2", 1, "OK", labeled_on=date(2026, 3, 1)),
+        _label("acme/widgets#3", 1, "EXCLUDE", labeled_on=date(2026, 3, 1)),
     ]
     directory = _setup(tmp_path, candidates, labels)
     output, _ = _run_loop(directory, ["s", "s", "q"], round=2)

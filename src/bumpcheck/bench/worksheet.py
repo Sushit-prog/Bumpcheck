@@ -17,11 +17,13 @@ from bumpcheck.bench.labels import (
     EXCLUDE_REASONS,
     LABEL_VALUES,
     Label,
+    _clock_from_iso,
     _format_validation_error,
     _utc_now,
     check_relabel_gap,
     load_candidates,
     load_labels,
+    mark_early_relabel,
     select_cases,
     select_relabel_cases,
     write_labels,
@@ -177,9 +179,12 @@ def import_worksheet(
     *,
     round: int = 1,
     replace: bool = False,
+    min_days: int = 7,
+    allow_early: bool = False,
     today: Callable[[], date] = date.today,
     annotator: str | None = None,
     now: Callable[[], str] = _utc_now,
+    output: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
     """Validate and import a filled worksheet into labels.jsonl."""
     if round < 1:
@@ -262,6 +267,32 @@ def import_worksheet(
 
     if errors:
         raise ValueError("worksheet import failed:\n" + "\n".join(errors))
+
+    if round >= 2 and pending:
+        case_ids = sorted({case_id for case_id, _ in pending})
+        try:
+            check_relabel_gap(
+                labels,
+                case_ids,
+                min_days=min_days,
+                today=today,
+                now=_clock_from_iso(now),
+            )
+        except ValueError as exc:
+            if not allow_early:
+                raise
+            warning = (
+                f"WARNING: --allow-early: {exc}. Imported labels will be marked "
+                "early_relabel: true."
+            )
+            if output is not None:
+                output(warning)
+            else:
+                print(warning)
+            pending = {
+                key: label.model_copy(update={"notes": mark_early_relabel(label.notes)})
+                for key, label in pending.items()
+            }
 
     inserted = replaced = unchanged = 0
     history_records: list[dict[str, Any]] = []

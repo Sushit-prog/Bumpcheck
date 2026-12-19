@@ -750,3 +750,41 @@ def test_report_does_not_warn_at_exactly_sixty_percent(tmp_path: Path) -> None:
     text = report.render_report(directory, records, split="dev")
 
     assert "more than 60%" not in text
+
+
+def test_report_header_warns_about_early_round_two_labels(tmp_path: Path) -> None:
+    early = label("a", "BROKE", category="api_break", round_number=2)
+    early["notes"] = '"early_relabel": true'
+    directory = base_dir(
+        tmp_path,
+        (
+            label("a", "BROKE", category="api_break"),
+            early,
+            label("b", "OK"),
+        ),
+    )
+    records = [
+        record("a", "BROKE", "REVIEW", category="api_break"),
+        record("b", "OK", "SAFE"),
+    ]
+
+    text = report.render_report(directory, records, split="dev")
+
+    assert "round-2 labels recorded before the 7-day wait" in text
+    assert "- noisy-label warning:" in text
+
+
+def test_report_resamples_option_changes_bootstrap_header(tmp_path: Path) -> None:
+    directory = base_dir(
+        tmp_path,
+        (label("a", "BROKE", category="api_break"), label("b", "OK")),
+    )
+    records = [
+        record("a", "BROKE", "REVIEW", category="api_break"),
+        record("b", "OK", "SAFE"),
+    ]
+
+    text = report.render_report(directory, records, split="dev", resamples=50)
+
+    assert "(95%, stratified by split and label; seed=0; B=50)" in text
+    assert "seed 0 and 50 resamples" in text

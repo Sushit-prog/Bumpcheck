@@ -608,6 +608,16 @@ def bench_label(
         "--annotator",
         help="Optional annotator name stored with each saved label.",
     ),
+    min_days: int = typer.Option(
+        7,
+        "--min-days",
+        help="Minimum days to wait after round-1 labeling before relabeling.",
+    ),
+    allow_early: bool = typer.Option(
+        False,
+        "--allow-early",
+        help="Allow relabeling before the 7-day wait; warns loudly and marks labels early.",
+    ),
 ) -> None:
     """Hand-label mined candidates as BROKE, OK or EXCLUDE."""
     if relabel and not case:
@@ -633,6 +643,8 @@ def bench_label(
             also_dirs=also_dir,
             round1_label=round1_label.value if round1_label is not None else None,
             annotator=annotator,
+            min_days=min_days,
+            allow_early=allow_early,
         )
     except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
@@ -781,10 +793,29 @@ def bench_label_import(
         "--annotator",
         help="Optional annotator name for imported labels without an annotator column.",
     ),
+    min_days: int = typer.Option(
+        7,
+        "--min-days",
+        help="Minimum days to wait after round-1 labeling before relabeling.",
+    ),
+    allow_early: bool = typer.Option(
+        False,
+        "--allow-early",
+        help="Allow relabeling before the 7-day wait; warns loudly and marks labels early.",
+    ),
 ) -> None:
     """Validate and import a filled label worksheet."""
     try:
-        counts = import_worksheet(dir, source, round=round, replace=replace, annotator=annotator)
+        counts = import_worksheet(
+            dir,
+            source,
+            round=round,
+            replace=replace,
+            min_days=min_days,
+            allow_early=allow_early,
+            annotator=annotator,
+            output=typer.echo,
+        )
     except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc
@@ -1156,15 +1187,29 @@ def bench_report(
         "--split",
         help="Which split to report.",
     ),
+    resamples: int | None = typer.Option(
+        None,
+        "--resamples",
+        help="Bootstrap resamples (default 1000; 10000 with --release).",
+    ),
+    release: bool = typer.Option(
+        False,
+        "--release",
+        help="Use release settings: default bootstrap resamples to 10000.",
+    ),
 ) -> None:
     """Write and print a Markdown benchmark report."""
+    effective_resamples = resamples if resamples is not None else (10000 if release else 1000)
+    if effective_resamples < 1:
+        typer.echo("--resamples must be one or greater", err=True)
+        raise typer.Exit(code=2)
     try:
         message = _no_labels_message(dir / "labels.jsonl")
         if message is not None:
             typer.echo(message)
             return
         records = load_results(dir / "eval" / "results.jsonl")
-        text = write_report(dir, records, split=split.value)
+        text = write_report(dir, records, split=split.value, resamples=effective_resamples)
     except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=2) from exc

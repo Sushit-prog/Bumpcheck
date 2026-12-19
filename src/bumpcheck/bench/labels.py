@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -57,6 +58,8 @@ EXCLUDE_REASONS: tuple[str, ...] = (
 LABEL_VALUES: tuple[str, ...] = ("BROKE", "OK", "EXCLUDE")
 FAILING_CONCLUSIONS: frozenset[str] = frozenset({"failure", "timed_out", "action_required"})
 LOG_EXPIRY_NOTE = "logs likely expired (GitHub keeps Actions logs at most 90 days)"
+EARLY_RELABEL_MARKER = '"early_relabel": true'
+_EARLY_RELABEL_RE = re.compile(r'"?early_relabel"?\s*:\s*true', re.IGNORECASE)
 
 
 class Label(BaseModel):
@@ -395,17 +398,31 @@ def check_relabel_gap(
     *,
     min_days: int = 7,
     today: Callable[[], date] = date.today,
+    now: Callable[[], datetime] | None = None,
 ) -> None:
     """Refuse relabeling until each round-1 label is at least ``min_days`` old."""
     if min_days < 0:
         raise ValueError("relabel min days must be zero or greater")
-    current = today()
+    current_date = today()
+    current_dt: datetime | None = None
     too_recent: list[str] = []
     for case_id in sorted(set(case_ids)):
         first = labels.get((case_id, 1))
         if first is None:
             continue
-        age = (current - first.labeled_on).days
+        if first.labeled_at is not None:
+            labeled_at = datetime.fromisoformat(first.labeled_at.replace("Z", "+00:00"))
+            if labeled_at.tzinfo is None:
+                labeled_at = labeled_at.replace(tzinfo=timezone.utc)
+            if current_dt is None:
+                current_dt = now() if now is not None else datetime.now(timezone.utc)
+                if current_dt.tzinfo is None:
+                    current_dt = current_dt.replace(tzinfo=timezone.utc)
+            if current_dt - labeled_at < timedelta(days=min_days):
+                ready_at = (labeled_at + timedelta(days=min_days)).isoformat()
+                too_recent.append(f"{case_id} (labeled {first.labeled_at}, ready {ready_at})")
+            continue
+        age = (current_date - first.labeled_on).days
         if age < min_days:
             ready_on = first.labeled_on + timedelta(days=min_days)
             too_recent.append(
@@ -413,6 +430,30 @@ def check_relabel_gap(
             )
     if too_recent:
         raise ValueError(f"relabel guard: {min_days}-day wait not met for " + ", ".join(too_recent))
+
+
+def _clock_from_iso(now: Callable[[], str]) -> Callable[[], datetime]:
+    """Turn a UTC ISO timestamp provider into a datetime provider for the guard."""
+
+    def _clock() -> datetime:
+        parsed = datetime.fromisoformat(now().replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+    return _clock
+
+
+def mark_early_relabel(notes: str) -> str:
+    """Add the early-relabel marker to label notes once."""
+    text = notes.strip()
+    if _EARLY_RELABEL_RE.search(text):
+        return text
+    return f"{text} {EARLY_RELABEL_MARKER}".strip()
+
+
+def is_early_relabel(label_or_notes: Label | str) -> bool:
+    """Report whether a label or its notes carry the early-relabel marker."""
+    notes = label_or_notes.notes if isinstance(label_or_notes, Label) else label_or_notes
+    return bool(_EARLY_RELABEL_RE.search(notes or ""))
 
 
 def _default_output(message: str) -> None:
@@ -601,6 +642,8 @@ def run_label_loop(
     round1_label: str | None = None,
     requested_ids: list[str] | None = None,
     relabel: bool = False,
+    min_days: int = 7,
+    allow_early: bool = False,
     input_fn: Callable[[str], str] = input,
     output: Callable[[str], None] = _default_output,
     today: Callable[[], date] = date.today,
@@ -630,6 +673,24 @@ def run_label_loop(
         requested_ids=resolved_ids if requested_ids is not None else None,
         relabel=relabel,
     )
+    early = False
+    if round >= 2 and case_ids:
+        try:
+            check_relabel_gap(
+                labels,
+                case_ids,
+                min_days=min_days,
+                today=today,
+                now=_clock_from_iso(now),
+            )
+        except ValueError as exc:
+            if not allow_early:
+                raise
+            early = True
+            output(
+                f"WARNING: --allow-early: {exc}. Labels saved in this session will be "
+                "marked early_relabel: true."
+            )
     output(f"labeling round {round}: {len(case_ids)} case(s)")
     if requested_ids is not None:
         dropped: list[str] = []
@@ -732,6 +793,8 @@ def run_label_loop(
                 continue
             if label is None:
                 continue
+            if early:
+                label = label.model_copy(update={"notes": mark_early_relabel(label.notes)})
             key = (label.case_id, label.round)
             labels, previous = save_label(labels_path, label, labels)
             previous_record = previous

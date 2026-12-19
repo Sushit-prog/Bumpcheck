@@ -15,7 +15,12 @@ from packaging.version import InvalidVersion, Version
 from bumpcheck.baselines import semver_rule
 from bumpcheck.bench.eval import _label_records, correctness_flags
 from bumpcheck.bench.freeze import FreezeError, load_freeze
-from bumpcheck.bench.labels import compute_agreement, load_candidates, load_labels
+from bumpcheck.bench.labels import (
+    compute_agreement,
+    is_early_relabel,
+    load_candidates,
+    load_labels,
+)
 from bumpcheck.verdict import PIPELINE_VERSION, Verdict
 
 SYSTEMS = ("bumpcheck", "always_safe", "semver_rule")
@@ -301,7 +306,9 @@ def _grouped_rates(records: list[dict[str, Any]], key: str) -> list[list[str]]:
     return rows
 
 
-def _category_rows(records: list[dict[str, Any]]) -> list[list[str]]:
+def _category_rows(
+    records: list[dict[str, Any]], *, resamples: int = BOOTSTRAP_RESAMPLES
+) -> list[list[str]]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for record in records:
         if record.get("label") not in {"BROKE", "OK"}:
@@ -321,7 +328,9 @@ def _category_rows(records: list[dict[str, Any]]) -> list[list[str]]:
                 )
             )
         for system in SYSTEMS:
-            cells.append(_bootstrap_rate_cell(group, system, "breakage recall"))
+            cells.append(
+                _bootstrap_rate_cell(group, system, "breakage recall", resamples=resamples)
+            )
         rows.append(cells)
     return rows
 
@@ -373,7 +382,10 @@ def _benchmark_header_details(
     annotators = sorted({label.annotator for label in labels.values() if label.annotator})
     annotator_text = ", ".join(annotators) if annotators else "unspecified"
     generated = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    return [
+    early_round2 = any(
+        getattr(label, "round", 1) >= 2 and is_early_relabel(label) for label in labels.values()
+    )
+    lines = [
         f"- benchmark version: {benchmark_version}",
         f"- pipeline version: {pipeline_version}",
         f"- generated at: {generated}",
@@ -383,6 +395,9 @@ def _benchmark_header_details(
         "- noisy-label warning: human labels are noisy; treat small differences as uncertain "
         "unless round-2 relabel agreement supports them.",
     ]
+    if early_round2:
+        lines.append("- early-relabel warning: round-2 labels recorded before the 7-day wait.")
+    return lines
 
 
 def _load_excluded(path: Path) -> list[dict[str, Any]]:
@@ -456,6 +471,7 @@ def render_report(
     candidates_path: Path | None = None,
     labels_path: Path | None = None,
     excluded_path: Path | None = None,
+    resamples: int = BOOTSTRAP_RESAMPLES,
 ) -> str:
     base = Path(directory)
     candidates = load_candidates(candidates_path or base / "candidates.jsonl")
@@ -494,7 +510,7 @@ def render_report(
             "LIKELY_BREAKING. Non-abstained accuracy = correct BROKE/OK verdicts among cases "
             "with a non-UNKNOWN verdict. Every rate is shown as raw k/n with a 95% Wilson "
             "interval. Bootstrap intervals are stratified by split and label, use a fixed "
-            "seed 0 and 1000 resamples; per-category recall columns use those bootstrap "
+            f"seed 0 and {resamples} resamples; per-category recall columns use those bootstrap "
             "intervals. "
             "Baselines are computed here from the same current-labeled cases: always_safe is "
             "SAFE by construction; semver_rule uses baselines.semver_rule, defined as "
@@ -521,14 +537,17 @@ def render_report(
     bootstrap_rows = [
         [
             name,
-            *[_bootstrap_rate_cell(scored, system, name) for system in SYSTEMS],
+            *[
+                _bootstrap_rate_cell(scored, system, name, resamples=resamples)
+                for system in SYSTEMS
+            ],
         ]
         for name in bootstrap_names
     ]
     lines.extend(
         [
             "## Bootstrap confidence intervals "
-            "(95%, stratified by split and label; seed=0; B=1000)",
+            f"(95%, stratified by split and label; seed=0; B={resamples})",
             "",
             _table(["metric", *SYSTEMS], bootstrap_rows),
             "",
@@ -616,7 +635,7 @@ def render_report(
         ]
     )
 
-    category_rows = _category_rows(selected)
+    category_rows = _category_rows(selected, resamples=resamples)
     lines.extend(
         [
             "## Break categories",
@@ -699,8 +718,9 @@ def write_report(
     records: list[dict[str, Any]],
     *,
     split: str,
+    resamples: int = BOOTSTRAP_RESAMPLES,
 ) -> str:
-    text = render_report(directory, records, split=split)
+    text = render_report(directory, records, split=split, resamples=resamples)
     path = Path(directory) / "eval" / "report.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")

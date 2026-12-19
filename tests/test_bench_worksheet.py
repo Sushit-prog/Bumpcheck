@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -462,3 +462,97 @@ def test_cli_label_import_accepts_annotator(tmp_path: Path) -> None:
     label = load_labels(directory / "labels.jsonl")[("acme/a#1", 1)]
     assert label.annotator == "alice"
     assert label.labeled_at is not None
+
+
+def test_cli_label_import_round_two_enforces_seven_day_guard(tmp_path: Path) -> None:
+    recent = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    directory = _setup(
+        tmp_path,
+        [_candidate("acme/a#1")],
+        [_label("acme/a#1", "BROKE", labeled_at=recent)],
+    )
+    source = tmp_path / "round2.csv"
+    _write_rows(source, [_blank_row("acme/a#1") | {"label": "OK"}])
+
+    refused = runner.invoke(
+        app,
+        [
+            "bench",
+            "label-import",
+            "--dir",
+            str(directory),
+            "--from",
+            str(source),
+            "--round",
+            "2",
+        ],
+    )
+    assert refused.exit_code == 2
+    assert "relabel guard: 7-day wait not met" in refused.output
+    assert ("acme/a#1", 2) not in load_labels(directory / "labels.jsonl")
+
+    allowed = runner.invoke(
+        app,
+        [
+            "bench",
+            "label-import",
+            "--dir",
+            str(directory),
+            "--from",
+            str(source),
+            "--round",
+            "2",
+            "--allow-early",
+        ],
+    )
+    assert allowed.exit_code == 0, allowed.output
+    assert "WARNING: --allow-early" in allowed.output
+    label = load_labels(directory / "labels.jsonl")[("acme/a#1", 2)]
+    assert '"early_relabel": true' in label.notes
+
+
+def test_cli_label_round_two_enforces_seven_day_guard(tmp_path: Path) -> None:
+    recent = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    directory = _setup(
+        tmp_path,
+        [_candidate("acme/a#1")],
+        [_label("acme/a#1", "BROKE", labeled_at=recent)],
+    )
+
+    refused = runner.invoke(
+        app,
+        [
+            "bench",
+            "label",
+            "--dir",
+            str(directory),
+            "--round",
+            "2",
+            "--case",
+            "acme/a#1",
+        ],
+        input="o\ny\n",
+    )
+    assert refused.exit_code == 2
+    assert "relabel guard: 7-day wait not met" in refused.output
+    assert ("acme/a#1", 2) not in load_labels(directory / "labels.jsonl")
+
+    allowed = runner.invoke(
+        app,
+        [
+            "bench",
+            "label",
+            "--dir",
+            str(directory),
+            "--round",
+            "2",
+            "--case",
+            "acme/a#1",
+            "--allow-early",
+        ],
+        input="o\ny\n",
+    )
+    assert allowed.exit_code == 0, allowed.output
+    assert "WARNING: --allow-early" in allowed.output
+    label = load_labels(directory / "labels.jsonl")[("acme/a#1", 2)]
+    assert '"early_relabel": true' in label.notes
