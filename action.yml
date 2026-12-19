@@ -16,6 +16,10 @@ inputs:
     description: Fail the action when the overall verdict is at or above this level.
     required: false
     default: REVIEW
+  fail-on-unknown:
+    description: Fail the action when the overall verdict is UNKNOWN, regardless of fail-on.
+    required: false
+    default: "true"
   comment:
     description: Post or update a sticky pull request comment.
     required: false
@@ -24,6 +28,14 @@ inputs:
     description: Name of the uploaded report artifact.
     required: false
     default: bumpcheck-report
+  bumpcheck-version:
+    description: Published bumpcheck-py version to install with uv tool install.
+    required: false
+    default: "0.1.2"
+  cache-max-mb:
+    description: Approximate maximum size of the persisted API-diff cache, in MiB.
+    required: false
+    default: "500"
 outputs:
   overall:
     description: Overall BumpCheck verdict, or SKIPPED/ERROR.
@@ -37,70 +49,174 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Check pull request context
+      id: pr
+      shell: bash
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      run: |
+        set -euo pipefail
+        if [ -z "${PR_NUMBER}" ] || [ -z "${HEAD_SHA}" ] || [ -z "${HEAD_REPO}" ]; then
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "::warning::BumpCheck requires a pull_request event; skipping."
+        else
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "base-ref=${BASE_SHA:-$BASE_REF}" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Check out base ref
-      uses: actions/checkout@v4
+      if: steps.pr.outputs.skip != 'true'
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
-        ref: ${{ github.base_ref }}
-        fetch-depth: 0
+        ref: ${{ steps.pr.outputs.base-ref }}
+        path: .bumpcheck/base
+        fetch-depth: 1
         persist-credentials: false
         token: ${{ inputs.github-token }}
 
     - name: Check out PR head
-      uses: actions/checkout@v4
+      if: steps.pr.outputs.skip != 'true'
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: ${{ github.event.pull_request.head.repo.full_name }}
         ref: ${{ github.event.pull_request.head.sha }}
-        path: ${{ github.workspace }}/.bumpcheck-pr
+        path: .bumpcheck/head
+        fetch-depth: 1
         persist-credentials: false
         token: ${{ inputs.github-token }}
 
     - name: Install uv
-      uses: astral-sh/setup-uv@v5
+      if: steps.pr.outputs.skip != 'true'
+      uses: astral-sh/setup-uv@29b21a839666e60d6a2015b4010b35b7911d3590 # v7.6
       with:
         python-version: "3.11"
 
-    - name: Install BumpCheck
-      shell: bash
-      run: uv sync --frozen
-
-    - name: Run BumpCheck
-      id: run
+    - name: Validate inputs
+      if: steps.pr.outputs.skip != 'true'
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.github-token }}
+        BUMPCHECK_VERSION: ${{ inputs.bumpcheck-version }}
         LOCKFILE: ${{ inputs.lockfile }}
         LOCK_KIND: ${{ inputs.lock-kind }}
         FAIL_ON: ${{ inputs.fail-on }}
+        FAIL_ON_UNKNOWN: ${{ inputs.fail-on-unknown }}
+        CACHE_MAX_MB: ${{ inputs.cache-max-mb }}
       run: |
         set -euo pipefail
-        work="$RUNNER_TEMP/bumpcheck"
-        report="$work/report.md"
-        pr_tree="$GITHUB_WORKSPACE/.bumpcheck-pr"
-        old_lock="$GITHUB_WORKSPACE/${LOCKFILE}"
-        new_lock="$pr_tree/${LOCKFILE}"
-        mkdir -p "$work"
+        version_re='^[0-9]+\.[0-9]+\.[0-9]+([._+-]?[0-9A-Za-z.-]+)?$'
+        if [[ ! "$BUMPCHECK_VERSION" =~ $version_re ]]; then
+          echo "::error::Invalid bumpcheck-version: $BUMPCHECK_VERSION"
+          exit 2
+        fi
+        version_at_least() {
+          local have="$1" min="$2"
+          [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -n1)" = "$min" ]
+        }
+        # fail-on-unknown is passed to the CLI; 0.1.2 does not support it.
+        if ! version_at_least "$BUMPCHECK_VERSION" "0.1.3"; then
+          echo "::error::Input 'fail-on-unknown' requires bumpcheck-version >= 0.1.3 (got $BUMPCHECK_VERSION). Bump bumpcheck-version or use an action release whose default includes this feature."
+          exit 2
+        fi
+        case "$LOCK_KIND" in
+          ""|uv.lock|poetry.lock|requirements) ;;
+          *) echo "::error::Invalid lock-kind: $LOCK_KIND"; exit 2 ;;
+        esac
+        case "$FAIL_ON" in
+          LIKELY_BREAKING|REVIEW|UNKNOWN) ;;
+          *) echo "::error::Invalid fail-on: $FAIL_ON"; exit 2 ;;
+        esac
+        case "$FAIL_ON_UNKNOWN" in
+          true|false) ;;
+          *) echo "::error::Invalid fail-on-unknown: $FAIL_ON_UNKNOWN"; exit 2 ;;
+        esac
+        if [[ ! "$CACHE_MAX_MB" =~ ^[0-9]+$ ]]; then
+          echo "::error::Invalid cache-max-mb: $CACHE_MAX_MB"
+          exit 2
+        fi
+        if [ -z "$LOCKFILE" ]; then
+          echo "::error::lockfile must not be empty"
+          exit 2
+        fi
+        if [[ "$LOCKFILE" = /* || "$LOCKFILE" == *".."* || "$LOCKFILE" == *\\* ]]; then
+          echo "::error::lockfile must be a relative path without '..': $LOCKFILE"
+          exit 2
+        fi
 
-        if [ ! -f "$old_lock" ]; then
-          printf '## BumpCheck: skipped\n\nThe configured lockfile was not present on the base side of the pull request.\n' > "$report"
-          echo "overall=SKIPPED" >> "$GITHUB_OUTPUT"
-          echo "report-path=$report" >> "$GITHUB_OUTPUT"
-          echo "exit-code=0" >> "$GITHUB_OUTPUT"
-          echo "skip=true" >> "$GITHUB_OUTPUT"
+    - name: Restore API-diff cache
+      if: steps.pr.outputs.skip != 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: .bumpcheck-cache
+        key: bumpcheck-${{ runner.os }}-${{ inputs.bumpcheck-version }}-${{ github.run_id }}
+        restore-keys: |
+          bumpcheck-${{ runner.os }}-${{ inputs.bumpcheck-version }}-
+
+    - name: Install BumpCheck
+      if: steps.pr.outputs.skip != 'true'
+      shell: bash
+      env:
+        BUMPCHECK_VERSION: ${{ inputs.bumpcheck-version }}
+      run: |
+        set -euo pipefail
+        uv tool install --force "bumpcheck-py==${BUMPCHECK_VERSION}"
+        tool_bin="$(uv tool dir --bin)"
+        echo "$tool_bin" >> "$GITHUB_PATH"
+        export PATH="$tool_bin:$PATH"
+        bumpcheck --version
+
+    - name: Run BumpCheck
+      id: run
+      if: steps.pr.outputs.skip != 'true'
+      shell: bash
+      env:
+        BUMPCHECK_CACHE: ${{ github.workspace }}/.bumpcheck-cache
+        WORKSPACE: ${{ github.workspace }}
+        WORK_DIR: ${{ runner.temp }}/bumpcheck
+        LOCKFILE: ${{ inputs.lockfile }}
+        LOCK_KIND: ${{ inputs.lock-kind }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        FAIL_ON_UNKNOWN: ${{ inputs.fail-on-unknown }}
+      run: |
+        set -euo pipefail
+        report="$WORK_DIR/report.md"
+        mkdir -p "$WORK_DIR"
+        old_lock="$WORKSPACE/.bumpcheck/base/$LOCKFILE"
+        new_lock="$WORKSPACE/.bumpcheck/head/$LOCKFILE"
+        head_tree="$WORKSPACE/.bumpcheck/head"
+
+        finish_skip() {
+          printf '%s\n' "$1" > "$report"
+          {
+            echo "overall=SKIPPED"
+            echo "report-path=$report"
+            echo "exit-code=0"
+            echo "skip=true"
+          } >> "$GITHUB_OUTPUT"
+        }
+
+        if [ ! -f "$old_lock" ] && [ ! -f "$new_lock" ]; then
+          echo "::warning::Configured lockfile '$LOCKFILE' was not found in either the base or head checkout; skipping."
+          finish_skip "## BumpCheck: skipped: lockfile '$LOCKFILE' was not found in either checkout."
           exit 0
         fi
 
-        if [ ! -f "$new_lock" ]; then
-          printf '## BumpCheck: skipped\n\nThe configured lockfile was not present on the pull request side.\n' > "$report"
-          echo "overall=SKIPPED" >> "$GITHUB_OUTPUT"
-          echo "report-path=$report" >> "$GITHUB_OUTPUT"
-          echo "exit-code=0" >> "$GITHUB_OUTPUT"
-          echo "skip=true" >> "$GITHUB_OUTPUT"
+        if [ ! -f "$old_lock" ] || [ ! -f "$new_lock" ]; then
+          echo "::warning::Configured lockfile '$LOCKFILE' is missing from one side of the pull request; skipping."
+          finish_skip "## BumpCheck: skipped: lockfile '$LOCKFILE' is missing from one side of the pull request."
           exit 0
         fi
 
-        if [ -n "${LOCK_KIND}" ]; then
-          kind="${LOCK_KIND}"
-        else
+        if cmp -s "$old_lock" "$new_lock"; then
+          finish_skip "## BumpCheck: skipped: the lockfile did not change."
+          exit 0
+        fi
+
+        kind="$LOCK_KIND"
+        if [ -z "$kind" ]; then
           case "$LOCKFILE" in
             *uv.lock) kind="uv.lock" ;;
             *poetry.lock) kind="poetry.lock" ;;
@@ -109,73 +225,147 @@ runs:
           esac
         fi
 
+        flag=(--fail-on-unknown)
+        if [ "$FAIL_ON_UNKNOWN" = "false" ]; then
+          flag=(--no-fail-on-unknown)
+        fi
+
         set +e
-        uv run bumpcheck check "$pr_tree" "$old_lock" "$new_lock" --kind "$kind" --format markdown --fail-on "$FAIL_ON" > "$report"
+        bumpcheck check "$head_tree" "$old_lock" "$new_lock" \
+          --kind "$kind" \
+          --format markdown \
+          --fail-on "$FAIL_ON" \
+          "${flag[@]}" > "$report"
         status=$?
         set -e
 
-        overall=$(sed -n 's/^## BumpCheck: //p' "$report" | sed -n '1p')
-        if [ -z "$overall" ]; then
-          overall="ERROR"
-        fi
         if [ ! -s "$report" ]; then
           printf '## BumpCheck: ERROR\n\nBumpCheck produced no report output.\n' > "$report"
         fi
+        overall="$(sed -n 's/^## BumpCheck: //p' "$report" | sed -n '1p')"
+        if [ -z "$overall" ]; then
+          overall="ERROR"
+        fi
+        {
+          echo "overall=$overall"
+          echo "report-path=$report"
+          echo "exit-code=$status"
+          echo "skip=false"
+        } >> "$GITHUB_OUTPUT"
 
-        echo "overall=$overall" >> "$GITHUB_OUTPUT"
-        echo "report-path=$report" >> "$GITHUB_OUTPUT"
-        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
-        echo "skip=false" >> "$GITHUB_OUTPUT"
+    - name: Trim API-diff cache
+      if: always() && runner.os == 'Linux' && steps.run.outputs.report-path != ''
+      shell: bash
+      env:
+        CACHE_DIR: ${{ github.workspace }}/.bumpcheck-cache
+        CACHE_MAX_MB: ${{ inputs.cache-max-mb }}
+      run: |
+        set -euo pipefail
+        if [ ! -d "$CACHE_DIR" ]; then
+          exit 0
+        fi
+        max_bytes=$((CACHE_MAX_MB * 1024 * 1024))
+        total=$(du -sb "$CACHE_DIR" | cut -f1)
+        if [ "$total" -le "$max_bytes" ]; then
+          exit 0
+        fi
+        while IFS=$'\t' read -r _ entry; do
+          if [ -z "${entry:-}" ] || [ "$total" -le "$max_bytes" ]; then
+            break
+          fi
+          package_dir="$(dirname "$entry")"
+          version="$(basename "$entry")"
+          archive="$package_dir/$version.whl"
+          metadata="$CACHE_DIR/_metadata/$(basename "$package_dir")__$version.json"
+          size=0
+          for path in "$entry" "$archive" "$metadata"; do
+            if [ -e "$path" ]; then
+              size=$((size + $(du -sb "$path" | cut -f1)))
+            fi
+          done
+          rm -rf "$entry"
+          rm -f "$archive" "$metadata"
+          total=$((total - size))
+        done < <(find "$CACHE_DIR" -mindepth 2 -maxdepth 2 -type d \
+          -printf '%T@\t%p\n' | sort -n)
+        find "$CACHE_DIR" -mindepth 1 -type d -empty -delete
+
+    - name: Write job summary
+      if: always()
+      shell: bash
+      env:
+        REPORT_PATH: ${{ steps.run.outputs.report-path }}
+      run: |
+        if [ -n "${REPORT_PATH:-}" ] && [ -f "$REPORT_PATH" ]; then
+          cat "$REPORT_PATH" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "BumpCheck produced no report." >> "$GITHUB_STEP_SUMMARY"
+        fi
 
     - name: Upload report
-      uses: actions/upload-artifact@v4
+      if: always() && steps.run.outputs.report-path != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: ${{ inputs.artifact-name }}
         path: ${{ steps.run.outputs.report-path }}
         if-no-files-found: warn
 
     - name: Post sticky PR comment
-      if: inputs.comment == 'true'
-      uses: actions/github-script@v7
+      if: inputs.comment == 'true' && steps.run.outputs.skip != 'true'
+      continue-on-error: true
+      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
       env:
         REPORT_PATH: ${{ steps.run.outputs.report-path }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        PR_NUMBER: ${{ github.event.number }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
       with:
         github-token: ${{ inputs.github-token }}
         script: |
           const fs = require('fs');
-          const marker = '<!-- bumpcheck -->';
-          const report = fs.readFileSync(process.env.REPORT_PATH, 'utf8');
-          const runLink = `\n\n[Workflow run](${process.env.RUN_URL})`;
-          const limit = 60000;
-          let body = `${marker}\n${report}${runLink}`;
-          if (body.length > limit) {
-            body = body.slice(0, limit) + '\n\nReport truncated; see the workflow artifact.';
-          }
-          const { owner, repo } = context.repo;
-          const issue_number = Number(process.env.PR_NUMBER);
-          const comments = await github.paginate(github.rest.issues.listComments, {
-            owner,
-            repo,
-            issue_number,
-            per_page: 100,
-          });
-          const existing = comments.find(comment => comment.body && comment.body.includes(marker));
-          if (existing) {
-            await github.rest.issues.updateComment({
-              owner,
-              repo,
-              comment_id: existing.id,
-              body,
-            });
-          } else {
-            await github.rest.issues.createComment({
+          try {
+            const reportPath = process.env.REPORT_PATH;
+            if (!reportPath || !fs.existsSync(reportPath)) {
+              core.warning('BumpCheck report is missing; skipping PR comment.');
+              return;
+            }
+            const marker = '<!-- bumpcheck -->';
+            const report = fs.readFileSync(reportPath, 'utf8');
+            const runLink = `\n\n[Workflow run](${process.env.RUN_URL})`;
+            const limit = 60000;
+            let body = `${marker}\n${report}${runLink}`;
+            if (body.length > limit) {
+              body = body.slice(0, limit) + '\n\nReport truncated; see the workflow artifact.';
+            }
+            const { owner, repo } = context.repo;
+            const issue_number = Number(process.env.PR_NUMBER);
+            if (!issue_number) {
+              core.warning('BumpCheck could not determine the pull request number; skipping PR comment.');
+              return;
+            }
+            const comments = await github.paginate(github.rest.issues.listComments, {
               owner,
               repo,
               issue_number,
-              body,
+              per_page: 100,
             });
+            const existing = comments.find(comment => comment.body && comment.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+          } catch (error) {
+            core.warning(`BumpCheck could not post the PR comment: ${error.message}`);
           }
 
     - name: Enforce verdict threshold
@@ -184,6 +374,6 @@ runs:
       env:
         EXIT_CODE: ${{ steps.run.outputs.exit-code }}
       run: |
-        if [ "${EXIT_CODE}" != "0" ]; then
-          exit "${EXIT_CODE}"
+        if [ "${EXIT_CODE:-0}" != "0" ]; then
+          exit "$EXIT_CODE"
         fi
