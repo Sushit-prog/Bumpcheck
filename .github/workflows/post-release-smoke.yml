@@ -79,3 +79,91 @@ jobs:
           fi
           grep -q '## BumpCheck: LIKELY_BREAKING' report.md
           grep -q 'R4' report.md
+
+  action-default:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-${RELEASE_TAG#v}}"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve a published version."
+            exit 2
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for PyPI package
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip >/dev/null
+          for attempt in $(seq 1 10); do
+            if python -m pip download --no-deps "bumpcheck-py==${VERSION}" -d /tmp/bumpcheck-smoke; then
+              echo "bumpcheck-py==${VERSION} is installable on PyPI"
+              exit 0
+            fi
+            echo "Attempt ${attempt}/10: package not installable yet; retrying in 30s"
+            sleep 30
+          done
+          echo "::error::bumpcheck-py==${VERSION} was not installable from PyPI after retries"
+          exit 1
+
+      - name: Check out released action
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.version.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Run action with default bumpcheck-version
+        id: bumpcheck
+        continue-on-error: true
+        uses: ./
+        with:
+          github-token: ${{ github.token }}
+          lockfile: tests/fixtures/action_repo/head/requirements.txt
+          lock-kind: requirements
+          fail-on: REVIEW
+          comment: "false"
+
+      - name: Assert default action path
+        shell: bash
+        env:
+          REPORT_PATH: ${{ steps.bumpcheck.outputs.report-path }}
+          EXIT_CODE: ${{ steps.bumpcheck.outputs.exit-code }}
+          OUTCOME: ${{ steps.bumpcheck.outcome }}
+          CONCLUSION: ${{ steps.bumpcheck.conclusion }}
+        run: |
+          set -euo pipefail
+          if [ "${OUTCOME:-}" = "failure" ] || [ "${CONCLUSION:-}" = "failure" ]; then
+            echo "::error::Action step failed unexpectedly (outcome=${OUTCOME:-}, conclusion=${CONCLUSION:-})"
+            exit 1
+          fi
+          if [ -z "${REPORT_PATH:-}" ] || [ ! -f "$REPORT_PATH" ]; then
+            echo "::error::Action did not produce a report"
+            exit 1
+          fi
+          if grep -q "requires bumpcheck-version >=" "$REPORT_PATH"; then
+            echo "::error::Action hit the bumpcheck-version guard"
+            cat "$REPORT_PATH"
+            exit 1
+          fi
+          if ! grep -Eq '^## BumpCheck: (SAFE|REVIEW|LIKELY_BREAKING|UNKNOWN)$' "$REPORT_PATH"; then
+            echo "::error::Report does not contain a BumpCheck verdict"
+            cat "$REPORT_PATH"
+            exit 1
+          fi
+          if [ "${EXIT_CODE:-}" != "1" ]; then
+            echo "::error::Expected exit code 1 for the fixture, got ${EXIT_CODE:-<empty>}"
+            cat "$REPORT_PATH"
+            exit 1
+          fi
+          cat "$REPORT_PATH"

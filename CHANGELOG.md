@@ -12,8 +12,7 @@
 - Golden verdict hash for the offline regression fixtures, stored next to `PIPELINE_VERSION`.
 - CI end-to-end test that installs the wheel built from the current commit.
 - Post-release smoke test that installs the published wheel from PyPI.
-- The action default `bumpcheck-version` remains `0.1.2` for this release; bump it in a follow-up commit after `0.1.3` is published on PyPI and post-release smoke passes.
-- The action fails early with a clear error when `fail-on-unknown` is requested with a `bumpcheck-version` older than `0.1.3`.
+- The action default `bumpcheck-version` is `0.1.3`. The action fails early with a clear error when `bumpcheck-version` is older than `0.1.3` because the action always passes `--fail-on-unknown`.
 
 ### Changed
 

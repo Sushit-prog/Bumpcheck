@@ -135,6 +135,17 @@ def test_action_guards_fail_on_unknown_min_version() -> None:
     assert Version("0.1.3") <= Version(_project_version())
 
 
+def test_action_default_is_not_below_guard_minimum() -> None:
+    action = _load_action()
+    default = Version(action["inputs"]["bumpcheck-version"]["default"])
+    validate_script = _step(action, "Validate inputs")["run"]
+    match = re.search(r"requires bumpcheck-version >= ([0-9A-Za-z._+-]+)", validate_script)
+    assert match is not None
+    minimum = Version(match.group(1))
+    assert default >= minimum
+    assert minimum <= Version(_project_version())
+
+
 def test_action_skip_guard_handles_missing_and_unchanged_lockfiles() -> None:
     script = _step(_load_action(), "Run BumpCheck")["run"]
     assert "not found in either" in script

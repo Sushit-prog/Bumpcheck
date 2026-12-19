@@ -31,7 +31,7 @@ inputs:
   bumpcheck-version:
     description: Published bumpcheck-py version to install with uv tool install.
     required: false
-    default: "0.1.2"
+    default: "0.1.3"
   cache-max-mb:
     description: Approximate maximum size of the persisted API-diff cache, in MiB.
     required: false
