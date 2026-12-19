@@ -10,7 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 Verdict = Literal["SAFE", "REVIEW", "LIKELY_BREAKING", "UNKNOWN"]
 EvidenceKind = Literal["api_change", "usage_hit", "risk", "reason"]
 
-PIPELINE_VERSION = "0.1.0-rules1"
+PIPELINE_VERSION = "0.2.0-rules2"
+PIPELINE_GOLDEN_VERSION = "0.2.0-rules2"
+PIPELINE_GOLDEN_VERDICTS_SHA256 = "618944dbfd0bbae6ab244d2d4cbfc1e38d8d6493cf6219363bd4d1591d1cffa5"
 
 SEVERITY_RANK: dict[Verdict, int] = {
     "SAFE": 0,
@@ -30,6 +32,26 @@ def worst_verdict(verdicts: tuple[Verdict, ...] | list[Verdict]) -> Verdict:
 def at_or_above(verdict: Verdict, threshold: Verdict) -> bool:
     """Return whether ``verdict`` is at least as severe as ``threshold``."""
     return SEVERITY_RANK[verdict] >= SEVERITY_RANK[threshold]
+
+
+def should_fail(
+    overall: Verdict,
+    threshold: Verdict,
+    *,
+    fail_on_unknown: bool = True,
+) -> bool:
+    """Return whether ``overall`` should fail the check for ``threshold``.
+
+    ``--fail-on`` only compares SAFE, REVIEW and LIKELY_BREAKING. UNKNOWN is
+    controlled separately by ``fail_on_unknown``. ``UNKNOWN`` as a threshold is
+    an alias for ``REVIEW`` that implies ``fail_on_unknown``.
+    """
+    if threshold == "UNKNOWN":
+        threshold = "REVIEW"
+        fail_on_unknown = True
+    if overall == "UNKNOWN":
+        return fail_on_unknown
+    return at_or_above(overall, threshold)
 
 
 class Evidence(BaseModel):

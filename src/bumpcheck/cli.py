@@ -32,7 +32,7 @@ from bumpcheck.check import format_markdown, format_text
 from bumpcheck.envfile import EnvFileError, has_token, load_env
 from bumpcheck.lockdiff import LockParseError, parse_lock_pair
 from bumpcheck.usage import trace_usage
-from bumpcheck.verdict import at_or_above
+from bumpcheck.verdict import should_fail
 
 
 class LockKind(str, Enum):
@@ -310,6 +310,11 @@ def check(
         "--fail-on",
         help="Exit with status 1 when the overall verdict is at or above this level.",
     ),
+    fail_on_unknown: bool = typer.Option(
+        True,
+        "--fail-on-unknown/--no-fail-on-unknown",
+        help="Fail when the overall verdict is UNKNOWN, regardless of --fail-on.",
+    ),
 ) -> None:
     """Check lockfile bumps against a repository and print verdicts."""
     try:
@@ -334,7 +339,11 @@ def check(
     else:
         typer.echo(result.model_dump_json(indent=2))
 
-    if fail_on is not None and at_or_above(result.overall, fail_on.value):
+    if fail_on is not None and should_fail(
+        result.overall,
+        fail_on.value,
+        fail_on_unknown=fail_on_unknown,
+    ):
         raise typer.Exit(code=1)
 
 

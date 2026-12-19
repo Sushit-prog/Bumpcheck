@@ -381,6 +381,54 @@ def test_cli_check_fail_on_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert result.exit_code == 1
 
 
+def test_cli_check_unknown_fails_by_default_at_any_threshold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "run_check", lambda *args, **kwargs: _check_result("UNKNOWN"))
+
+    for threshold in ("REVIEW", "LIKELY_BREAKING"):
+        result = _invoke_check(tmp_path, "--fail-on", threshold)
+        assert result.exit_code == 1
+
+
+def test_cli_check_no_fail_on_unknown_ignores_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "run_check", lambda *args, **kwargs: _check_result("UNKNOWN"))
+
+    for threshold in ("REVIEW", "LIKELY_BREAKING"):
+        result = _invoke_check(
+            tmp_path,
+            "--fail-on",
+            threshold,
+            "--no-fail-on-unknown",
+        )
+        assert result.exit_code == 0
+
+
+def test_cli_check_fail_on_unknown_alias_implies_the_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "run_check", lambda *args, **kwargs: _check_result("UNKNOWN"))
+
+    result = _invoke_check(
+        tmp_path,
+        "--fail-on",
+        "UNKNOWN",
+        "--no-fail-on-unknown",
+    )
+
+    assert result.exit_code == 1
+
+
+def test_cli_check_safe_never_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "run_check", lambda *args, **kwargs: _check_result("SAFE"))
+
+    for threshold in ("UNKNOWN", "REVIEW", "LIKELY_BREAKING"):
+        result = _invoke_check(tmp_path, "--fail-on", threshold)
+        assert result.exit_code == 0
+
+
 def test_cli_check_parse_error_exits_2(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
