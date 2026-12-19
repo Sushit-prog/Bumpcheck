@@ -350,6 +350,53 @@ def select_cases(
     return ordered
 
 
+def select_relabel_cases(
+    labels: dict[tuple[str, int], Label],
+    *,
+    fraction: float = 0.2,
+    seed: int = 0,
+) -> list[str]:
+    """Pick a deterministic fraction of round-1 BROKE/OK cases for relabeling."""
+    if not 0 < fraction <= 1:
+        raise ValueError("relabel fraction must be greater than 0 and at most 1")
+    pool = sorted(
+        case_id
+        for (case_id, label_round), label in labels.items()
+        if label_round == 1 and label.label in {"BROKE", "OK"}
+    )
+    if not pool:
+        return []
+    count = max(1, int(fraction * len(pool) + 0.5))
+    chosen = random.Random(seed).sample(pool, min(count, len(pool)))
+    return sorted(chosen)
+
+
+def check_relabel_gap(
+    labels: dict[tuple[str, int], Label],
+    case_ids: Iterable[str],
+    *,
+    min_days: int = 7,
+    today: Callable[[], date] = date.today,
+) -> None:
+    """Refuse relabeling until each round-1 label is at least ``min_days`` old."""
+    if min_days < 0:
+        raise ValueError("relabel min days must be zero or greater")
+    current = today()
+    too_recent: list[str] = []
+    for case_id in sorted(set(case_ids)):
+        first = labels.get((case_id, 1))
+        if first is None:
+            continue
+        age = (current - first.labeled_on).days
+        if age < min_days:
+            ready_on = first.labeled_on + timedelta(days=min_days)
+            too_recent.append(
+                f"{case_id} (labeled {first.labeled_on.isoformat()}, ready {ready_on.isoformat()})"
+            )
+    if too_recent:
+        raise ValueError(f"relabel guard: {min_days}-day wait not met for " + ", ".join(too_recent))
+
+
 def _default_output(message: str) -> None:
     """Print without crashing on characters the terminal encoding cannot encode."""
     stream = sys.stdout

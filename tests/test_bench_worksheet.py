@@ -6,10 +6,22 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import pytest
 from typer.testing import CliRunner
 
-from bumpcheck.bench.labels import Label, load_labels, write_labels
-from bumpcheck.bench.worksheet import WORKSHEET_COLUMNS, export_worksheet, import_worksheet
+from bumpcheck.bench.labels import (
+    Label,
+    check_relabel_gap,
+    load_labels,
+    select_relabel_cases,
+    write_labels,
+)
+from bumpcheck.bench.worksheet import (
+    WORKSHEET_COLUMNS,
+    export_relabel_worksheet,
+    export_worksheet,
+    import_worksheet,
+)
 from bumpcheck.cli import app
 
 runner = CliRunner()
@@ -115,7 +127,7 @@ def test_export_round_two_hides_round_one_labels(tmp_path: Path) -> None:
     )
     out = tmp_path / "round2.csv"
 
-    assert export_worksheet(directory, out, round=2) == 2
+    assert export_worksheet(directory, out, round=2, today=lambda: date(2026, 12, 20)) == 2
     text = out.read_text(encoding="utf-8")
     assert "api_break" not in text
     assert "ImportError" not in text
@@ -279,3 +291,118 @@ def test_cli_label_export_and_import_round_trip(tmp_path: Path) -> None:
         ],
     )
     assert failed.exit_code == 2
+
+
+def test_relabel_selection_is_deterministic_and_skips_excluded(tmp_path: Path) -> None:
+    labels = {
+        (f"acme/case#{index}", 1): _label(f"acme/case#{index}", "BROKE" if index % 2 else "OK")
+        for index in range(1, 11)
+    }
+    labels[("acme/case#11", 1)] = _label("acme/case#11", "EXCLUDE")
+    first = select_relabel_cases(labels, fraction=0.2, seed=0)
+    second = select_relabel_cases(labels, fraction=0.2, seed=0)
+    assert first == second
+    assert len(first) == 2
+    assert set(first) <= {case_id for case_id, _ in labels}
+    assert "acme/case#11" not in first
+    assert len(select_relabel_cases(labels, fraction=0.5, seed=0)) == 5
+
+
+def test_relabel_seven_day_guard() -> None:
+    labels = {("acme/a#1", 1): _label("acme/a#1", "OK")}
+    with pytest.raises(ValueError, match="7-day wait not met for acme/a#1"):
+        check_relabel_gap(labels, ["acme/a#1"], min_days=7, today=lambda: date(2026, 3, 21))
+    with pytest.raises(ValueError, match="ready 2026-03-22"):
+        check_relabel_gap(labels, ["acme/a#1"], min_days=7, today=lambda: date(2026, 3, 21))
+    check_relabel_gap(labels, ["acme/a#1"], min_days=7, today=lambda: date(2026, 3, 22))
+
+
+def test_export_relabel_worksheet_is_deterministic_blind_and_guarded(tmp_path: Path) -> None:
+    candidates = [_candidate(f"acme/case#{index}") for index in range(1, 11)]
+    labels = [
+        _label(f"acme/case#{index}", "BROKE" if index % 2 else "OK") for index in range(1, 11)
+    ]
+    directory = _setup(tmp_path, candidates, labels)
+    out = tmp_path / "relabel.csv"
+    with pytest.raises(ValueError, match="relabel guard: 7-day wait not met"):
+        export_relabel_worksheet(directory, out, percent=20, today=lambda: date(2026, 3, 21))
+    assert not out.exists()
+
+    count = export_relabel_worksheet(directory, out, percent=20, today=lambda: date(2026, 3, 22))
+    assert count == 2
+    first_bytes = out.read_bytes()
+    assert (
+        export_relabel_worksheet(directory, out, percent=20, today=lambda: date(2026, 3, 22)) == 2
+    )
+    assert out.read_bytes() == first_bytes
+    with out.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 2
+    assert all(row["label"] == "" for row in rows)
+    assert "BROKE" not in out.read_text(encoding="utf-8")
+
+
+def test_export_round_two_worksheet_enforces_seven_day_guard(tmp_path: Path) -> None:
+    directory = _setup(
+        tmp_path,
+        [_candidate("acme/a#1")],
+        [_label("acme/a#1", "BROKE")],
+    )
+    with pytest.raises(ValueError, match="relabel guard"):
+        export_worksheet(
+            directory,
+            tmp_path / "round2.csv",
+            round=2,
+            today=lambda: date(2026, 3, 21),
+        )
+
+
+def test_cli_relabel_export_and_guard(tmp_path: Path) -> None:
+    candidates = [_candidate(f"acme/case#{index}") for index in range(1, 6)]
+    old_labels = [_label(f"acme/case#{index}", "OK") for index in range(1, 6)]
+    directory = _setup(tmp_path, candidates, old_labels)
+    out = tmp_path / "relabel.csv"
+
+    result = runner.invoke(
+        app, ["bench", "relabel-export", "--dir", str(directory), "--out", str(out)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "wrote 1 case(s)" in result.output
+    assert out.is_file()
+
+    via_flag = tmp_path / "relabel-flag.csv"
+    flag_result = runner.invoke(
+        app,
+        [
+            "bench",
+            "label-export",
+            "--dir",
+            str(directory),
+            "--out",
+            str(via_flag),
+            "--relabel",
+        ],
+    )
+    assert flag_result.exit_code == 0, flag_result.output
+    assert via_flag.read_bytes() == out.read_bytes()
+
+    recent = tmp_path / "recent"
+    recent.mkdir()
+    recent_dir = _setup(
+        recent,
+        candidates,
+        [_label(f"acme/case#{index}", "OK", labeled_on=date.today()) for index in range(1, 6)],
+    )
+    blocked = runner.invoke(
+        app,
+        [
+            "bench",
+            "relabel-export",
+            "--dir",
+            str(recent_dir),
+            "--out",
+            str(tmp_path / "blocked.csv"),
+        ],
+    )
+    assert blocked.exit_code == 2
+    assert "relabel guard: 7-day wait not met" in blocked.output

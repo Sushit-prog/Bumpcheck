@@ -18,9 +18,11 @@ from bumpcheck.bench.labels import (
     LABEL_VALUES,
     Label,
     _format_validation_error,
+    check_relabel_gap,
     load_candidates,
     load_labels,
     select_cases,
+    select_relabel_cases,
     write_labels,
 )
 
@@ -46,30 +48,9 @@ def _cell(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def export_worksheet(
-    directory: Path,
-    out_path: Path,
-    *,
-    round: int = 1,
-    only: str | None = None,
-    sample: float | None = None,
-    seed: int = 0,
-    requested_ids: list[str] | None = None,
-) -> int:
-    """Write a blind CSV worksheet for unlabeled cases in ``round``."""
-    base = Path(directory)
-    candidates = load_candidates(base / "candidates.jsonl")
-    labels = load_labels(base / "labels.jsonl")
-    case_ids = select_cases(
-        candidates,
-        labels,
-        round=round,
-        only=only,
-        sample=sample,
-        seed=seed,
-        requested_ids=requested_ids,
-    )
-    out = Path(out_path)
+def _write_worksheet_rows(
+    candidates: dict[str, dict[str, Any]], case_ids: list[str], out: Path
+) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=WORKSHEET_COLUMNS)
@@ -96,7 +77,65 @@ def export_worksheet(
                     "notes": "",
                 }
             )
+
+
+def export_worksheet(
+    directory: Path,
+    out_path: Path,
+    *,
+    round: int = 1,
+    only: str | None = None,
+    sample: float | None = None,
+    seed: int = 0,
+    requested_ids: list[str] | None = None,
+    min_days: int = 7,
+    today: Callable[[], date] = date.today,
+) -> int:
+    """Write a blind CSV worksheet for unlabeled cases in ``round``."""
+    base = Path(directory)
+    candidates = load_candidates(base / "candidates.jsonl")
+    labels = load_labels(base / "labels.jsonl")
+    case_ids = select_cases(
+        candidates,
+        labels,
+        round=round,
+        only=only,
+        sample=sample,
+        seed=seed,
+        requested_ids=requested_ids,
+    )
+    if round >= 2:
+        check_relabel_gap(labels, case_ids, min_days=min_days, today=today)
+    _write_worksheet_rows(candidates, case_ids, Path(out_path))
     return len(case_ids)
+
+
+def export_relabel_worksheet(
+    directory: Path,
+    out_path: Path,
+    *,
+    percent: float = 20.0,
+    seed: int = 0,
+    min_days: int = 7,
+    today: Callable[[], date] = date.today,
+) -> int:
+    """Export a deterministic 20% round-2 relabel worksheet after the wait."""
+    if not 0 < percent <= 100:
+        raise ValueError("relabel percent must be greater than 0 and at most 100")
+    if min_days < 0:
+        raise ValueError("relabel min days must be zero or greater")
+    base = Path(directory)
+    candidates = load_candidates(base / "candidates.jsonl")
+    labels = load_labels(base / "labels.jsonl")
+    selected = select_relabel_cases(labels, fraction=percent / 100, seed=seed)
+    if not selected:
+        raise ValueError("no round-1 BROKE/OK labels available for relabel")
+    remaining = [case_id for case_id in selected if (case_id, 2) not in labels]
+    if not remaining:
+        raise ValueError("all selected relabel cases already have round-2 labels")
+    check_relabel_gap(labels, remaining, min_days=min_days, today=today)
+    _write_worksheet_rows(candidates, remaining, Path(out_path))
+    return len(remaining)
 
 
 def _optional_choice(value: str, allowed: tuple[str, ...], field: str, line: int) -> str | None:

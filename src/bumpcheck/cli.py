@@ -34,7 +34,11 @@ from bumpcheck.bench.merge import merge_into_dev as run_merge_into_dev
 from bumpcheck.bench.mine import mine as run_mine
 from bumpcheck.bench.report import write_report
 from bumpcheck.bench.snapshot import directory_size, snapshot_case, snapshot_path
-from bumpcheck.bench.worksheet import export_worksheet, import_worksheet
+from bumpcheck.bench.worksheet import (
+    export_relabel_worksheet,
+    export_worksheet,
+    import_worksheet,
+)
 from bumpcheck.check import check as run_check
 from bumpcheck.check import format_markdown, format_text
 from bumpcheck.envfile import EnvFileError, has_token, load_env
@@ -660,17 +664,87 @@ def bench_label_export(
         "--case",
         help="Only export this case id; repeatable.",
     ),
+    relabel: bool = typer.Option(
+        False,
+        "--relabel",
+        help="Export the deterministic 20% round-2 relabel worksheet with a 7-day guard.",
+    ),
+    percent: float = typer.Option(
+        20.0,
+        "--percent",
+        help="Percentage of round-1 BROKE/OK cases to relabel with --relabel.",
+    ),
+    min_days: int = typer.Option(
+        7,
+        "--min-days",
+        help="Minimum days to wait after round-1 labeling before relabeling.",
+    ),
 ) -> None:
     """Export a blind CSV worksheet for unlabeled cases."""
+    if relabel and (only is not None or sample is not None or case):
+        typer.echo(
+            "--relabel cannot be combined with --sample, --only, or --case",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     try:
-        count = export_worksheet(
+        if relabel:
+            count = export_relabel_worksheet(
+                dir,
+                out,
+                percent=percent,
+                seed=seed,
+                min_days=min_days,
+            )
+        else:
+            count = export_worksheet(
+                dir,
+                out,
+                round=round,
+                only=only.value if only is not None else None,
+                sample=sample,
+                seed=seed,
+                requested_ids=case,
+                min_days=min_days,
+            )
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"wrote {count} case(s) to {out}")
+
+
+@bench_app.command("relabel-export")
+def bench_relabel_export(
+    dir: Path = typer.Option(
+        ...,
+        "--dir",
+        help="Directory containing candidates.jsonl and labels.jsonl.",
+    ),
+    out: Path = typer.Option(
+        ...,
+        "--out",
+        help="CSV relabel worksheet path to write.",
+    ),
+    percent: float = typer.Option(
+        20.0,
+        "--percent",
+        help="Percentage of round-1 BROKE/OK cases to relabel.",
+    ),
+    seed: int = typer.Option(0, "--seed", help="Seed for deterministic relabel selection."),
+    min_days: int = typer.Option(
+        7,
+        "--min-days",
+        help="Minimum days to wait after round-1 labeling before relabeling.",
+    ),
+) -> None:
+    """Export a deterministic round-2 relabel worksheet after the 7-day wait."""
+    try:
+        count = export_relabel_worksheet(
             dir,
             out,
-            round=round,
-            only=only.value if only is not None else None,
-            sample=sample,
+            percent=percent,
             seed=seed,
-            requested_ids=case,
+            min_days=min_days,
         )
     except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
