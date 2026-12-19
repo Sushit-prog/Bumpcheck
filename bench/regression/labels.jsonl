@@ -1,0 +1,15 @@
+{"case_id": "regression/added-required-param-no-call#15", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/dep-satisfied-no-use#12", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"break_category": "dependency_conflict", "case_id": "regression/dependency-conflict#17", "evidence": "synthetic regression case: new package requires werkzeug>=3.1.0, but werkzeug==2.0.3 is pinned", "evidence_kind": "reproduced_locally", "label": "BROKE", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/new-symbol-added-unused#11", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/no-api-change#8", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/optional-param-added#9", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"break_category": "api_break", "case_id": "regression/param-rename-used#3", "evidence": "synthetic regression case: synthetic; param rename represented as remove+add; old keyword used (expected LIKELY_BREAKING R4)", "evidence_kind": "reproduced_locally", "label": "BROKE", "labeled_on": "2026-12-19", "round": 1}
+{"break_category": "python_version_support", "case_id": "regression/python-support-tightened#4", "evidence": "synthetic regression case: synthetic; requires_python tightens and excludes project versions (expected LIKELY_BREAKING R8)", "evidence_kind": "reproduced_locally", "label": "BROKE", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/python-support-unchanged#10", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/removed-keyword-other-used#16", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/removed-symbol-unused#7", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/removed-symbol-unused-attr#14", "label": "OK", "labeled_on": "2026-12-19", "round": 1}
+{"break_category": "api_break", "case_id": "regression/removed-symbol-used#1", "evidence": "synthetic regression case: synthetic; removed function still imported/called (expected LIKELY_BREAKING R4)", "evidence_kind": "reproduced_locally", "label": "BROKE", "labeled_on": "2026-12-19", "round": 1}
+{"break_category": "api_break", "case_id": "regression/required-param-added-used#5", "evidence": "synthetic regression case: synthetic; required param added, existing call missing it (expected LIKELY_BREAKING R4)", "evidence_kind": "reproduced_locally", "label": "BROKE", "labeled_on": "2026-12-19", "round": 1}
+{"case_id": "regression/zero-scan-unknown#13", "label": "OK", "labeled_on": "2026-12-19", "round": 1}

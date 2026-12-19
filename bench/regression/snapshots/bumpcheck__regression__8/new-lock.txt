@@ -1,0 +1,4 @@
+[[package]]
+name = "stablepkg"
+version = "1.0.1"
+

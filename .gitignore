@@ -30,6 +30,8 @@ realworld/data/
 realworld/report.*
 
 bench/**/snapshots/
+!bench/regression/snapshots/
+!bench/regression/snapshots/**
 bench/**/eval/*
 !bench/**/eval/test_runs.log
 bench/**/inspect-*.txt

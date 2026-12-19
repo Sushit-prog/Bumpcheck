@@ -1,0 +1,66 @@
+{
+  "candidate": {
+    "base_sha": "base",
+    "head_sha": "head",
+    "lockfile_kind": "uv.lock",
+    "lockfile_paths": [
+      "uv.lock"
+    ],
+    "new_version": "1.1.0",
+    "old_version": "1.0.0",
+    "package": "optpkg",
+    "pr_number": 9,
+    "repo": "bumpcheck/regression"
+  },
+  "case_id": "regression/optional-param-added#9",
+  "lockfiles": {
+    "uv.lock": {
+      "new": "new-lock.txt",
+      "old": "old-lock.txt"
+    }
+  },
+  "new": {
+    "extraction": {
+      "bytes_written": 1018,
+      "files_written": 5,
+      "skipped": []
+    },
+    "metadata_file": "new/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/optpkg/1.1.0/json",
+    "sha256": "b64d82b0c66373663b9c95d50fe751c06913faba925879fcd03e3621e99c85a4",
+    "version": "1.1.0",
+    "wheel_file": "new/optpkg-1.1.0-py3-none-any.whl",
+    "wheel_filename": "optpkg-1.1.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/optpkg/1.1.0/optpkg-1.1.0-py3-none-any.whl"
+  },
+  "old": {
+    "extraction": {
+      "bytes_written": 1000,
+      "files_written": 5,
+      "skipped": []
+    },
+    "metadata_file": "old/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/optpkg/1.0.0/json",
+    "sha256": "69ce75cba0fda74001ec3cb32be6520361893e70b8a76a72f0c4ae8f0a810135",
+    "version": "1.0.0",
+    "wheel_file": "old/optpkg-1.0.0-py3-none-any.whl",
+    "wheel_filename": "optpkg-1.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/optpkg/1.0.0/optpkg-1.0.0-py3-none-any.whl"
+  },
+  "repo": {
+    "extraction": {
+      "bytes_written": 0,
+      "files_written": 1,
+      "skipped": []
+    },
+    "sha": "base",
+    "url": "local"
+  },
+  "skipped": {
+    "bytes": 0,
+    "files": 0,
+    "reasons": {}
+  },
+  "slug": "bumpcheck__regression__9",
+  "status": "complete"
+}

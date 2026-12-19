@@ -1,0 +1,66 @@
+{
+  "candidate": {
+    "base_sha": "base",
+    "head_sha": "head",
+    "lockfile_kind": "uv.lock",
+    "lockfile_paths": [
+      "uv.lock"
+    ],
+    "new_version": "2.0.0",
+    "old_version": "1.0.0",
+    "package": "mypkg",
+    "pr_number": 1,
+    "repo": "bumpcheck/regression"
+  },
+  "case_id": "regression/removed-symbol-used#1",
+  "lockfiles": {
+    "uv.lock": {
+      "new": "new-lock.txt",
+      "old": "old-lock.txt"
+    }
+  },
+  "new": {
+    "extraction": {
+      "bytes_written": 1135,
+      "files_written": 6,
+      "skipped": []
+    },
+    "metadata_file": "new/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/mypkg/2.0.0/json",
+    "sha256": "be46978d7e2b6eab27c1358d42827a4e3e339735eed2edfa56860bb96a6ff21c",
+    "version": "2.0.0",
+    "wheel_file": "new/mypkg-2.0.0-py3-none-any.whl",
+    "wheel_filename": "mypkg-2.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/mypkg/2.0.0/mypkg-2.0.0-py3-none-any.whl"
+  },
+  "old": {
+    "extraction": {
+      "bytes_written": 1153,
+      "files_written": 6,
+      "skipped": []
+    },
+    "metadata_file": "old/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/mypkg/1.0.0/json",
+    "sha256": "c0829af6c5a755d3d1342d4a31e4134da7713a6d8ac9ad81562d77c5a6cf7a2b",
+    "version": "1.0.0",
+    "wheel_file": "old/mypkg-1.0.0-py3-none-any.whl",
+    "wheel_filename": "mypkg-1.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/mypkg/1.0.0/mypkg-1.0.0-py3-none-any.whl"
+  },
+  "repo": {
+    "extraction": {
+      "bytes_written": 0,
+      "files_written": 1,
+      "skipped": []
+    },
+    "sha": "base",
+    "url": "local"
+  },
+  "skipped": {
+    "bytes": 0,
+    "files": 0,
+    "reasons": {}
+  },
+  "slug": "bumpcheck__regression__1",
+  "status": "complete"
+}

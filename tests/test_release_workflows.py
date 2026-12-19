@@ -72,3 +72,30 @@ def test_release_id_token_write_is_only_on_publish_job() -> None:
         if job.get("permissions", {}).get("id-token") == "write"
     }
     assert id_token_jobs == {"publish"}
+
+
+def test_ci_runs_non_blocking_committed_regression_gate() -> None:
+    workflow = _load_workflow("ci.yml")
+    raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    gate = workflow["jobs"]["accuracy-gate"]
+    commands = [str(step.get("run", "")) for step in gate.get("steps", [])]
+
+    assert gate.get("continue-on-error") is True
+    assert "flip to blocking after one green CI run on main" in raw
+    assert "Test split is on-demand, release-time only." in raw
+    assert any(
+        "bench eval" in command
+        and "--dir bench/regression" in command
+        and "--split dev" in command
+        and "--force" in command
+        for command in commands
+    )
+    assert any(
+        "bench gate" in command
+        and "--dir bench/regression" in command
+        and "--split dev" in command
+        and "--policy bench/regression/gate-policy.json" in command
+        for command in commands
+    )
+    assert all("--split test" not in command for command in commands)
+    assert all("secrets: inherit" not in command for command in commands)

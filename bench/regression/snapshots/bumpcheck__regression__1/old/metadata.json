@@ -1,0 +1,1 @@
+{"info": {"name": "mypkg", "requires_python": "", "version": "1.0.0", "yanked": false}, "urls": [{"digests": {"sha256": "c0829af6c5a755d3d1342d4a31e4134da7713a6d8ac9ad81562d77c5a6cf7a2b"}, "filename": "mypkg-1.0.0-py3-none-any.whl", "packagetype": "bdist_wheel", "url": "https://files.pythonhosted.test/mypkg/1.0.0/mypkg-1.0.0-py3-none-any.whl"}]}

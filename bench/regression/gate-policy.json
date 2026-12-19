@@ -1,0 +1,24 @@
+{
+  "min_broke": 5,
+  "min_ok": 10,
+  "max_false_safe": 0,
+  "max_errors": 0,
+  "require_current_fingerprint": true,
+  "expected_verdicts": {
+    "regression/added-required-param-no-call#15": "SAFE",
+    "regression/dep-satisfied-no-use#12": "SAFE",
+    "regression/dependency-conflict#17": "LIKELY_BREAKING",
+    "regression/new-symbol-added-unused#11": "SAFE",
+    "regression/no-api-change#8": "SAFE",
+    "regression/optional-param-added#9": "SAFE",
+    "regression/param-rename-used#3": "LIKELY_BREAKING",
+    "regression/python-support-tightened#4": "LIKELY_BREAKING",
+    "regression/python-support-unchanged#10": "SAFE",
+    "regression/removed-keyword-other-used#16": "REVIEW",
+    "regression/removed-symbol-unused#7": "SAFE",
+    "regression/removed-symbol-unused-attr#14": "SAFE",
+    "regression/removed-symbol-used#1": "LIKELY_BREAKING",
+    "regression/required-param-added-used#5": "LIKELY_BREAKING",
+    "regression/zero-scan-unknown#13": "UNKNOWN"
+  }
+}

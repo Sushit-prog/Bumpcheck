@@ -1,0 +1,1 @@
+{"info": {"name": "samplepkg", "requires_python": ">=3.10", "version": "1.0.1", "yanked": false}, "urls": [{"digests": {"sha256": "29fbe3e648b63a78a36b0a07af454bae5b52aa6c5e9abf9af64625edbfb7d3be"}, "filename": "samplepkg-1.0.1-py3-none-any.whl", "packagetype": "bdist_wheel", "url": "https://files.pythonhosted.test/samplepkg/1.0.1/samplepkg-1.0.1-py3-none-any.whl"}]}

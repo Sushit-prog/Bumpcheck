@@ -36,6 +36,28 @@ jobs:
       - name: Test
         run: uv run pytest
 
+  accuracy-gate:
+    runs-on: ubuntu-latest
+    # flip to blocking after one green CI run on main
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@29b21a839666e60d6a2015b4010b35b7911d3590 # v7.6
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: uv sync
+
+      # Test split is on-demand, release-time only.
+      - name: Evaluate committed regression gate
+        run: uv run bumpcheck bench eval --dir bench/regression --split dev --force
+
+      - name: Check regression gate
+        run: uv run bumpcheck bench gate --dir bench/regression --split dev --policy bench/regression/gate-policy.json
+
   action-e2e:
     runs-on: ubuntu-latest
     steps:

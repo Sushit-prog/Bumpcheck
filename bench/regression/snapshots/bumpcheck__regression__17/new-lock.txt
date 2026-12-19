@@ -1,0 +1,2 @@
+idnapkg==2.0.0
+werkzeug==2.0.3

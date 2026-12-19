@@ -1,0 +1,66 @@
+{
+  "candidate": {
+    "base_sha": "base",
+    "head_sha": "head",
+    "lockfile_kind": "requirements",
+    "lockfile_paths": [
+      "requirements.txt"
+    ],
+    "new_version": "2.0.0",
+    "old_version": "1.0.0",
+    "package": "idnapkg",
+    "pr_number": 12,
+    "repo": "bumpcheck/regression"
+  },
+  "case_id": "regression/dep-satisfied-no-use#12",
+  "lockfiles": {
+    "requirements.txt": {
+      "new": "new-lock.txt",
+      "old": "old-lock.txt"
+    }
+  },
+  "new": {
+    "extraction": {
+      "bytes_written": 1222,
+      "files_written": 6,
+      "skipped": []
+    },
+    "metadata_file": "new/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/idnapkg/2.0.0/json",
+    "sha256": "8802ddb02de7a2a3b11d054f31ed99c9c242629fe1d8c2ddd6f3d1767d6d6533",
+    "version": "2.0.0",
+    "wheel_file": "new/idnapkg-2.0.0-py3-none-any.whl",
+    "wheel_filename": "idnapkg-2.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/idnapkg/2.0.0/idnapkg-2.0.0-py3-none-any.whl"
+  },
+  "old": {
+    "extraction": {
+      "bytes_written": 1198,
+      "files_written": 6,
+      "skipped": []
+    },
+    "metadata_file": "old/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/idnapkg/1.0.0/json",
+    "sha256": "2675b1f126cd75bd2cf0a566289565d3356115e10483e4f082d046ca897edb84",
+    "version": "1.0.0",
+    "wheel_file": "old/idnapkg-1.0.0-py3-none-any.whl",
+    "wheel_filename": "idnapkg-1.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/idnapkg/1.0.0/idnapkg-1.0.0-py3-none-any.whl"
+  },
+  "repo": {
+    "extraction": {
+      "bytes_written": 0,
+      "files_written": 1,
+      "skipped": []
+    },
+    "sha": "base",
+    "url": "local"
+  },
+  "skipped": {
+    "bytes": 0,
+    "files": 0,
+    "reasons": {}
+  },
+  "slug": "bumpcheck__regression__12",
+  "status": "complete"
+}

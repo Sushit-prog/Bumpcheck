@@ -5,7 +5,10 @@ from pathlib import Path
 from typing import Any
 
 from bumpcheck.bench.eval import RESULTS_SCHEMA_VERSION
-from bumpcheck.bench.gate import render_gate, run_gate
+from bumpcheck.bench.gate import load_policy, render_gate, run_gate
+from bumpcheck.bench.labels import load_candidates, load_labels
+
+REGRESSION_DIR = Path(__file__).parent.parent / "bench" / "regression"
 
 
 def _label(
@@ -355,3 +358,21 @@ def test_render_gate_markdown_and_json(tmp_path: Path) -> None:
     assert payload["passed"] is True
     assert payload["split"] == "test"
     assert payload["metrics"]["BROKE cases"] == 5
+
+
+def test_committed_regression_dataset_loads_and_matches_policy() -> None:
+    candidates = load_candidates(REGRESSION_DIR / "candidates.jsonl")
+    labels = load_labels(REGRESSION_DIR / "labels.jsonl")
+    policy = load_policy(REGRESSION_DIR / "gate-policy.json")
+
+    assert candidates
+    assert 10 <= len(candidates) <= 15
+    assert all(candidate.get("split") == "dev" for candidate in candidates.values())
+    broke = [label for label in labels.values() if label.label == "BROKE"]
+    ok = [label for label in labels.values() if label.label == "OK"]
+    assert len(broke) >= 5
+    assert len(ok) >= 10
+
+    expected_verdicts = policy["expected_verdicts"]
+    assert expected_verdicts
+    assert set(expected_verdicts) <= set(candidates)

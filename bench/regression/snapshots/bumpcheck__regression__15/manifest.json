@@ -1,0 +1,66 @@
+{
+  "candidate": {
+    "base_sha": "base",
+    "head_sha": "head",
+    "lockfile_kind": "uv.lock",
+    "lockfile_paths": [
+      "uv.lock"
+    ],
+    "new_version": "2.0.0",
+    "old_version": "1.0.0",
+    "package": "clientlib",
+    "pr_number": 15,
+    "repo": "bumpcheck/regression"
+  },
+  "case_id": "regression/added-required-param-no-call#15",
+  "lockfiles": {
+    "uv.lock": {
+      "new": "new-lock.txt",
+      "old": "old-lock.txt"
+    }
+  },
+  "new": {
+    "extraction": {
+      "bytes_written": 1043,
+      "files_written": 5,
+      "skipped": []
+    },
+    "metadata_file": "new/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/clientlib/2.0.0/json",
+    "sha256": "b4a5b64c0284bf81559c5fdc4c0ceb29959ef707e95ee3279bec2c5d93a44bb1",
+    "version": "2.0.0",
+    "wheel_file": "new/clientlib-2.0.0-py3-none-any.whl",
+    "wheel_filename": "clientlib-2.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/clientlib/2.0.0/clientlib-2.0.0-py3-none-any.whl"
+  },
+  "old": {
+    "extraction": {
+      "bytes_written": 1041,
+      "files_written": 5,
+      "skipped": []
+    },
+    "metadata_file": "old/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/clientlib/1.0.0/json",
+    "sha256": "0745f42be5ea0e4b3196136eadbdac4e82e71420f6676251f35745fcebb0336a",
+    "version": "1.0.0",
+    "wheel_file": "old/clientlib-1.0.0-py3-none-any.whl",
+    "wheel_filename": "clientlib-1.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/clientlib/1.0.0/clientlib-1.0.0-py3-none-any.whl"
+  },
+  "repo": {
+    "extraction": {
+      "bytes_written": 0,
+      "files_written": 1,
+      "skipped": []
+    },
+    "sha": "base",
+    "url": "local"
+  },
+  "skipped": {
+    "bytes": 0,
+    "files": 0,
+    "reasons": {}
+  },
+  "slug": "bumpcheck__regression__15",
+  "status": "complete"
+}

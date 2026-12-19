@@ -1,0 +1,3 @@
+import samplepkg
+
+samplepkg.run()

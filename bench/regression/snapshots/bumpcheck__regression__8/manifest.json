@@ -1,0 +1,66 @@
+{
+  "candidate": {
+    "base_sha": "base",
+    "head_sha": "head",
+    "lockfile_kind": "uv.lock",
+    "lockfile_paths": [
+      "uv.lock"
+    ],
+    "new_version": "1.0.1",
+    "old_version": "1.0.0",
+    "package": "stablepkg",
+    "pr_number": 8,
+    "repo": "bumpcheck/regression"
+  },
+  "case_id": "regression/no-api-change#8",
+  "lockfiles": {
+    "uv.lock": {
+      "new": "new-lock.txt",
+      "old": "old-lock.txt"
+    }
+  },
+  "new": {
+    "extraction": {
+      "bytes_written": 1038,
+      "files_written": 5,
+      "skipped": []
+    },
+    "metadata_file": "new/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/stablepkg/1.0.1/json",
+    "sha256": "4cb0c0501f0835e2c118f001eb6ca0a2deda0bee5cc8eecb75c90fbb5a16ae6c",
+    "version": "1.0.1",
+    "wheel_file": "new/stablepkg-1.0.1-py3-none-any.whl",
+    "wheel_filename": "stablepkg-1.0.1-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/stablepkg/1.0.1/stablepkg-1.0.1-py3-none-any.whl"
+  },
+  "old": {
+    "extraction": {
+      "bytes_written": 1040,
+      "files_written": 5,
+      "skipped": []
+    },
+    "metadata_file": "old/metadata.json",
+    "metadata_url": "https://pypi.org/pypi/stablepkg/1.0.0/json",
+    "sha256": "a8ccfd7e66780f74427c2db33fb58fd6562da9c3888b5b568b37c09812ddee10",
+    "version": "1.0.0",
+    "wheel_file": "old/stablepkg-1.0.0-py3-none-any.whl",
+    "wheel_filename": "stablepkg-1.0.0-py3-none-any.whl",
+    "wheel_url": "https://files.pythonhosted.test/stablepkg/1.0.0/stablepkg-1.0.0-py3-none-any.whl"
+  },
+  "repo": {
+    "extraction": {
+      "bytes_written": 0,
+      "files_written": 1,
+      "skipped": []
+    },
+    "sha": "base",
+    "url": "local"
+  },
+  "skipped": {
+    "bytes": 0,
+    "files": 0,
+    "reasons": {}
+  },
+  "slug": "bumpcheck__regression__8",
+  "status": "complete"
+}

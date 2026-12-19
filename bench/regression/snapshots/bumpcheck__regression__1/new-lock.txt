@@ -1,0 +1,4 @@
+[[package]]
+name = "mypkg"
+version = "2.0.0"
+
