@@ -691,3 +691,46 @@ def test_apidiff_cache_hit_without_sidecar_refetches_metadata(tmp_path: Path) ->
         f"{PYPI}/pkg/2.0.0/json",
     ]
     assert (cache / "_metadata" / "pkg__1.0.0.json").is_file()
+
+
+def test_cached_wheel_sha256_is_verified_on_read(tmp_path: Path) -> None:
+    sources = {"pkg/__init__.py": "def foo():\n    return 1\n"}
+    old_wheel = make_wheel("1.0.0", sources)
+    new_wheel = make_wheel("2.0.0", sources)
+    fetcher = FakeFetcher(
+        {**responses_for("pkg", "1.0.0", old_wheel), **responses_for("pkg", "2.0.0", new_wheel)}
+    )
+    cache = tmp_path / "cache"
+    first = diff_versions("pkg", "1.0.0", "2.0.0", cache_dir=cache, fetcher=fetcher)
+
+    archive = apidiff._wheel_archive_path(cache, "pkg", "1.0.0")
+    marker = cache / "pkg" / "1.0.0" / ".bumpcheck-wheel-sha256"
+    assert archive.is_file()
+    assert marker.is_file()
+    calls_before = len(fetcher.calls)
+
+    archive.write_bytes(archive.read_bytes() + b"tampered")
+    second = diff_versions("pkg", "1.0.0", "2.0.0", cache_dir=cache, fetcher=fetcher)
+
+    assert len(fetcher.calls) > calls_before
+    assert second.status == first.status
+    assert second.changes == first.changes
+
+
+def test_cached_wheel_without_marker_is_accepted_as_legacy(tmp_path: Path) -> None:
+    sources = {"pkg/__init__.py": "def foo():\n    return 1\n"}
+    old_wheel = make_wheel("1.0.0", sources)
+    new_wheel = make_wheel("2.0.0", sources)
+    fetcher = FakeFetcher(
+        {**responses_for("pkg", "1.0.0", old_wheel), **responses_for("pkg", "2.0.0", new_wheel)}
+    )
+    cache = tmp_path / "cache"
+    diff_versions("pkg", "1.0.0", "2.0.0", cache_dir=cache, fetcher=fetcher)
+    for version in ("1.0.0", "2.0.0"):
+        (cache / "pkg" / version / ".bumpcheck-wheel-sha256").unlink()
+
+    second_fetcher = FakeFetcher({})
+    result = diff_versions("pkg", "1.0.0", "2.0.0", cache_dir=cache, fetcher=second_fetcher)
+
+    assert result.status == "ok"
+    assert second_fetcher.calls == []

@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import time
 import urllib.error
 import urllib.request
@@ -46,6 +47,7 @@ _RETRIES = 3
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 _MAX_TOTAL_BYTES = archive.MAX_EXTRACTED_BYTES
 _WHEEL_MARKER = ".bumpcheck-wheel"
+_WHEEL_SHA_MARKER = ".bumpcheck-wheel-sha256"
 _METADATA_DIR = "_metadata"
 
 _SEVERITY: dict[str, Severity] = {
@@ -242,6 +244,70 @@ def _metadata_path(cache_dir: Path, name: str, version: str) -> Path:
     return Path(cache_dir) / _METADATA_DIR / f"{canonicalize_name(name)}__{version}.json"
 
 
+def _wheel_archive_path(cache_dir: Path, name: str, version: str) -> Path:
+    return Path(cache_dir) / canonicalize_name(name) / f"{version}.whl"
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.tmp")
+    temporary.write_bytes(data)
+    temporary.replace(path)
+
+
+def _write_wheel_sha_marker(target: Path, digest: str) -> None:
+    marker = target / _WHEEL_SHA_MARKER
+    temporary = marker.with_name(f"{marker.name}.tmp")
+    temporary.write_text(f"{digest}\n", encoding="utf-8")
+    temporary.replace(marker)
+
+
+def _clear_cache_entry(target: Path, archive: Path) -> None:
+    shutil.rmtree(target, ignore_errors=True)
+    try:
+        archive.unlink()
+    except OSError:
+        pass
+
+
+def _cached_wheel_is_verified(
+    cache_dir: Path,
+    name: str,
+    version: str,
+    target: Path,
+    warnings: list[str] | None,
+) -> bool:
+    """Return whether a cached unpacked wheel matches its recorded sha256.
+
+    Cache entries created by older versions have no sha256 marker. They are
+    accepted as legacy entries so an offline cache remains usable; every entry
+    written by this version records a digest and is verified on read.
+    """
+    marker = target / _WHEEL_SHA_MARKER
+    if not marker.is_file():
+        if warnings is not None:
+            warnings.append(
+                f"Cached wheel for {name} {version} has no sha256 marker; "
+                "accepting legacy cache entry without verification"
+            )
+        return True
+    expected = marker.read_text(encoding="utf-8").strip()
+    archive = _wheel_archive_path(cache_dir, name, version)
+    if not expected or not archive.is_file():
+        return False
+    try:
+        actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    if actual == expected:
+        return True
+    if warnings is not None:
+        warnings.append(
+            f"Cached wheel for {name} {version} failed sha256 verification; re-downloading"
+        )
+    return False
+
+
 @dataclass(frozen=True)
 class _SidecarMetadata:
     requires_python: str | None
@@ -346,24 +412,28 @@ def get_unpacked(
     warnings: list[str] | None = None,
 ) -> tuple[Path, str | None, tuple[str, ...], MetadataState]:
     """Download and unpack a wheel, returning its directory and metadata state."""
-    target = Path(cache_dir) / canonicalize_name(name) / version
-    metadata_file = _metadata_path(Path(cache_dir), name, version)
+    cache_root = Path(cache_dir)
+    target = cache_root / canonicalize_name(name) / version
+    archive = _wheel_archive_path(cache_root, name, version)
+    metadata_file = _metadata_path(cache_root, name, version)
     cached_metadata = _read_metadata_sidecar(metadata_file)
     if target.is_dir() and any(target.iterdir()):
-        if cached_metadata is not None:
-            return (
-                target,
-                cached_metadata.requires_python,
-                cached_metadata.requires_dist,
-                cached_metadata.state,
-            )
-        try:
-            data, requires_python, requires_dist = _fetch_metadata(fetcher, name, version)
-        except _ApiDiffError:
-            return target, None, (), "unavailable"
-        _append_yanked_warning(data, name, version, warnings)
-        _write_metadata_sidecar(metadata_file, name, version, requires_python, requires_dist)
-        return target, requires_python, requires_dist, "available"
+        if _cached_wheel_is_verified(cache_root, name, version, target, warnings):
+            if cached_metadata is not None:
+                return (
+                    target,
+                    cached_metadata.requires_python,
+                    cached_metadata.requires_dist,
+                    cached_metadata.state,
+                )
+            try:
+                data, requires_python, requires_dist = _fetch_metadata(fetcher, name, version)
+            except _ApiDiffError:
+                return target, None, (), "unavailable"
+            _append_yanked_warning(data, name, version, warnings)
+            _write_metadata_sidecar(metadata_file, name, version, requires_python, requires_dist)
+            return target, requires_python, requires_dist, "available"
+        _clear_cache_entry(target, archive)
 
     parent = target.parent
     parent.mkdir(parents=True, exist_ok=True)
@@ -382,6 +452,9 @@ def get_unpacked(
         raise _ApiDiffError("hash_mismatch", f"sha256 mismatch for {entry['filename']}")
 
     _unpack(wheel_bytes, target, parent, entry["filename"])
+    digest = expected or hashlib.sha256(wheel_bytes).hexdigest()
+    _write_bytes_atomic(archive, wheel_bytes)
+    _write_wheel_sha_marker(target, digest)
     return target, requires_python, requires_dist, "available"
 
 
