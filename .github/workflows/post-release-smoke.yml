@@ -129,7 +129,9 @@ jobs:
         uses: ./
         with:
           github-token: ${{ github.token }}
-          lockfile: tests/fixtures/action_repo/head/requirements.txt
+          base-path: tests/fixtures/action_repo/base
+          head-path: tests/fixtures/action_repo/head
+          lockfile: requirements.txt
           lock-kind: requirements
           fail-on: REVIEW
           comment: "false"
@@ -143,7 +145,7 @@ jobs:
           CONCLUSION: ${{ steps.bumpcheck.conclusion }}
         run: |
           set -euo pipefail
-          if [ "${OUTCOME:-}" = "failure" ] || [ "${CONCLUSION:-}" = "failure" ]; then
+          if [ "${CONCLUSION:-}" = "failure" ]; then
             echo "::error::Action step failed unexpectedly (outcome=${OUTCOME:-}, conclusion=${CONCLUSION:-})"
             exit 1
           fi
@@ -158,6 +160,16 @@ jobs:
           fi
           if ! grep -Eq '^## BumpCheck: (SAFE|REVIEW|LIKELY_BREAKING|UNKNOWN)$' "$REPORT_PATH"; then
             echo "::error::Report does not contain a BumpCheck verdict"
+            cat "$REPORT_PATH"
+            exit 1
+          fi
+          if ! grep -q '^## BumpCheck: LIKELY_BREAKING$' "$REPORT_PATH"; then
+            echo "::error::Report does not contain the expected LIKELY_BREAKING verdict"
+            cat "$REPORT_PATH"
+            exit 1
+          fi
+          if ! grep -q 'R4' "$REPORT_PATH"; then
+            echo "::error::Report does not contain the expected R4 rule"
             cat "$REPORT_PATH"
             exit 1
           fi

@@ -561,6 +561,8 @@ Inputs:
 | `github-token` | — | GitHub authentication |
 | `lockfile` | `uv.lock` | Lockfile to analyze; relative, no `..` |
 | `lock-kind` | auto | `uv.lock`, `poetry.lock`, or `requirements` |
+| `base-path` | — | Local base tree for non-PR checks; relative, no `..` |
+| `head-path` | — | Local head tree for non-PR checks; relative, no `..` |
 | `fail-on` | `REVIEW` | Failure threshold for SAFE/REVIEW/LIKELY_BREAKING |
 | `fail-on-unknown` | `true` | Fail when the overall verdict is `UNKNOWN` |
 | `comment` | `true` | Post PR comment when the token allows it |
@@ -584,7 +586,7 @@ permissions:
   pull-requests: write
 ```
 
-The action checks out the base ref with `fetch-depth: 1` and the PR head into a separate `.bumpcheck/head` directory. It skips with a warning when the configured lockfile is missing from both checkouts, skips when the lockfile is unchanged, and caps the persisted API-diff cache with an oldest-first trim.
+In a `pull_request` event, the action checks out the base ref with `fetch-depth: 1` and the PR head into a separate `.bumpcheck/head` directory. Outside a pull request, provide both `base-path` and `head-path` to compare local trees instead. It skips with a warning when neither mode is available, skips when the configured lockfile is missing from both sides or unchanged, and caps the persisted API-diff cache with an oldest-first trim.
 
 Cached wheels are stored with their sha256 digest and verified when read from the cache. Cache entries written before this check have no digest marker and are accepted as legacy entries so offline caches keep working.
 

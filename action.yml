@@ -12,6 +12,14 @@ inputs:
     description: Lockfile kind; empty auto-detects from the path.
     required: false
     default: ""
+  base-path:
+    description: Local base tree path to compare when no pull_request context is available.
+    required: false
+    default: ""
+  head-path:
+    description: Local head tree path to compare when no pull_request context is available.
+    required: false
+    default: ""
   fail-on:
     description: Fail the action when the overall verdict is at or above this level.
     required: false
@@ -58,18 +66,25 @@ runs:
         BASE_REF: ${{ github.event.pull_request.base.ref }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        BASE_PATH: ${{ inputs.base-path }}
+        HEAD_PATH: ${{ inputs.head-path }}
       run: |
         set -euo pipefail
-        if [ -z "${PR_NUMBER}" ] || [ -z "${HEAD_SHA}" ] || [ -z "${HEAD_REPO}" ]; then
-          echo "skip=true" >> "$GITHUB_OUTPUT"
-          echo "::warning::BumpCheck requires a pull_request event; skipping."
-        else
+        if [ -n "${PR_NUMBER}" ] && [ -n "${HEAD_SHA}" ] && [ -n "${HEAD_REPO}" ]; then
+          echo "mode=pr" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "base-ref=${BASE_SHA:-$BASE_REF}" >> "$GITHUB_OUTPUT"
+        elif [ -n "${BASE_PATH}" ] && [ -n "${HEAD_PATH}" ]; then
+          echo "mode=local" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "mode=none" >> "$GITHUB_OUTPUT"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "::warning::BumpCheck requires a pull_request event or local base-path and head-path inputs; skipping."
         fi
 
     - name: Check out base ref
-      if: steps.pr.outputs.skip != 'true'
+      if: steps.pr.outputs.mode == 'pr'
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         ref: ${{ steps.pr.outputs.base-ref }}
@@ -79,7 +94,7 @@ runs:
         token: ${{ inputs.github-token }}
 
     - name: Check out PR head
-      if: steps.pr.outputs.skip != 'true'
+      if: steps.pr.outputs.mode == 'pr'
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         repository: ${{ github.event.pull_request.head.repo.full_name }}
@@ -105,6 +120,10 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         FAIL_ON_UNKNOWN: ${{ inputs.fail-on-unknown }}
         CACHE_MAX_MB: ${{ inputs.cache-max-mb }}
+        MODE: ${{ steps.pr.outputs.mode }}
+        WORKSPACE: ${{ github.workspace }}
+        BASE_PATH: ${{ inputs.base-path }}
+        HEAD_PATH: ${{ inputs.head-path }}
       run: |
         set -euo pipefail
         version_re='^[0-9]+\.[0-9]+\.[0-9]+([._+-]?[0-9A-Za-z.-]+)?$'
@@ -145,6 +164,21 @@ runs:
           echo "::error::lockfile must be a relative path without '..': $LOCKFILE"
           exit 2
         fi
+        if [ "$MODE" = "local" ]; then
+          validate_tree() {
+            local label="$1" value="$2"
+            if [ -z "$value" ] || [[ "$value" = /* || "$value" == *".."* || "$value" == *\\* ]]; then
+              echo "::error::$label must be a relative path without '..': $value"
+              exit 2
+            fi
+            if [ ! -d "$WORKSPACE/$value" ]; then
+              echo "::error::$label directory does not exist: $value"
+              exit 2
+            fi
+          }
+          validate_tree "base-path" "$BASE_PATH"
+          validate_tree "head-path" "$HEAD_PATH"
+        fi
 
     - name: Restore API-diff cache
       if: steps.pr.outputs.skip != 'true'
@@ -180,13 +214,22 @@ runs:
         LOCK_KIND: ${{ inputs.lock-kind }}
         FAIL_ON: ${{ inputs.fail-on }}
         FAIL_ON_UNKNOWN: ${{ inputs.fail-on-unknown }}
+        MODE: ${{ steps.pr.outputs.mode }}
+        BASE_PATH: ${{ inputs.base-path }}
+        HEAD_PATH: ${{ inputs.head-path }}
       run: |
         set -euo pipefail
         report="$WORK_DIR/report.md"
         mkdir -p "$WORK_DIR"
-        old_lock="$WORKSPACE/.bumpcheck/base/$LOCKFILE"
-        new_lock="$WORKSPACE/.bumpcheck/head/$LOCKFILE"
-        head_tree="$WORKSPACE/.bumpcheck/head"
+        if [ "$MODE" = "local" ]; then
+          old_lock="$WORKSPACE/$BASE_PATH/$LOCKFILE"
+          new_lock="$WORKSPACE/$HEAD_PATH/$LOCKFILE"
+          head_tree="$WORKSPACE/$HEAD_PATH"
+        else
+          old_lock="$WORKSPACE/.bumpcheck/base/$LOCKFILE"
+          new_lock="$WORKSPACE/.bumpcheck/head/$LOCKFILE"
+          head_tree="$WORKSPACE/.bumpcheck/head"
+        fi
 
         finish_skip() {
           printf '%s\n' "$1" > "$report"

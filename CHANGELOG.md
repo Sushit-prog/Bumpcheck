@@ -5,7 +5,7 @@
 ### Added
 
 - GitHub Action input `bumpcheck-version` (defaults to the pinned published release) so the action installs BumpCheck with `uv tool install` instead of running `uv sync` in the consumer repository.
-- GitHub Action inputs `fail-on-unknown` and `cache-max-mb`.
+- GitHub Action inputs `fail-on-unknown`, `cache-max-mb`, `base-path`, and `head-path`. The local paths allow non-PR smoke checks.
 - Best-effort PR comments: the report is always uploaded and written to the job summary; a read-only token only produces a warning annotation.
 - API-diff cache persistence via `actions/cache`, with an oldest-first size cap.
 - Cached wheels are recorded with a sha256 digest and verified when read from the cache.
@@ -26,6 +26,7 @@
 
 - The GitHub Action no longer requires the consumer repository to be a uv project.
 - `fail-on: REVIEW` no longer silently passes an `UNKNOWN` verdict.
+- Post-release `action-default` smoke now exercises the default action path outside a pull request and accepts the expected threshold failure.
 
 ## 0.1.2
 

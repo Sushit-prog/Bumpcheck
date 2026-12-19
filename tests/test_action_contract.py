@@ -13,10 +13,9 @@ ROOT = Path(__file__).parent.parent
 ACTION = ROOT / "action.yml"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
-# The action default may lag the project version during a release commit: the
-# default must point to a version already published on PyPI. Bump this default
-# in a follow-up commit only after the new version is live on PyPI and
-# post-release-smoke.yml passes. Do not call the network in this test.
+# The action default may lag the project version during a release commit: it
+# must be a pinned version that this source tree supports and the validation
+# guard accepts. Keep this test offline.
 EXACT_PINNED_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([._+-]?[0-9A-Za-z.-]+)?$")
 SETUP_UV_SHA = "29b21a839666e60d6a2015b4010b35b7911d3590"
 SHA_RE = re.compile(r"@[0-9a-f]{40}$")
@@ -84,6 +83,34 @@ def test_action_checkouts_base_at_depth_one() -> None:
     base = _step(_load_action(), "Check out base ref")
     assert base["with"]["fetch-depth"] == 1
     assert base["with"]["path"] == ".bumpcheck/base"
+
+
+def test_action_supports_local_fixture_mode() -> None:
+    action = _load_action()
+    for name in ("base-path", "head-path"):
+        assert name in action["inputs"]
+        assert action["inputs"][name]["default"] == ""
+
+    pr = _step(action, "Check pull request context")
+    assert "BASE_PATH" in pr["env"]
+    assert "HEAD_PATH" in pr["env"]
+    assert "mode=pr" in pr["run"]
+    assert "mode=local" in pr["run"]
+
+    for name in ("Check out base ref", "Check out PR head"):
+        assert _step(action, name)["if"] == "steps.pr.outputs.mode == 'pr'"
+
+    validate = _step(action, "Validate inputs")
+    assert "MODE" in validate["env"]
+    assert "WORKSPACE" in validate["env"]
+    assert "validate_tree" in validate["run"]
+
+    run = _step(action, "Run BumpCheck")
+    assert "MODE" in run["env"]
+    assert "BASE_PATH" in run["env"]
+    assert "HEAD_PATH" in run["env"]
+    assert "$WORKSPACE/$BASE_PATH/$LOCKFILE" in run["run"]
+    assert "$WORKSPACE/$HEAD_PATH/$LOCKFILE" in run["run"]
 
 
 def test_action_uses_a_persisted_cache_with_restore_prefix() -> None:
@@ -174,6 +201,15 @@ def test_action_third_party_uses_are_pinned_to_commit_shas() -> None:
     for value in _uses(action):
         assert value.startswith("./") or SHA_RE.search(value), value
     assert any(value.startswith(f"astral-sh/setup-uv@{SETUP_UV_SHA}") for value in _uses(action))
+
+
+def test_post_release_smoke_action_default_uses_local_mode() -> None:
+    text = (WORKFLOWS / "post-release-smoke.yml").read_text(encoding="utf-8")
+    assert "base-path: tests/fixtures/action_repo/base" in text
+    assert "head-path: tests/fixtures/action_repo/head" in text
+    assert 'if [ "${CONCLUSION:-}" = "failure" ]; then' in text
+    unexpected = 'if [ "${OUTCOME:-}" = "failure" ] || [ "${CONCLUSION:-}" = "failure" ]; then'
+    assert unexpected not in text
 
 
 def test_all_workflow_uses_are_pinned_to_commit_shas() -> None:
