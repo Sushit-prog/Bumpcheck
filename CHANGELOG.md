@@ -5,7 +5,7 @@
 ### Added
 
 - `bench gate` command and policy files for non-blocking benchmark regression checks.
-- CI accuracy gate job that evaluates the bootstrap benchmark split and reports policy failures without blocking the build.
+- CI `regression-gate` job that evaluates the committed 15-case synthetic dev regression set and reports policy failures without blocking the build. Its false-safe, recall, and precision figures are regression-set results, not accuracy measurements.
 
 ## 0.1.3
 

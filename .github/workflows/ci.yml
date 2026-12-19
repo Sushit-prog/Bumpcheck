@@ -36,7 +36,8 @@ jobs:
       - name: Test
         run: uv run pytest
 
-  accuracy-gate:
+  regression-gate:
+    name: regression-gate
     runs-on: ubuntu-latest
     # flip to blocking after one green CI run on main
     continue-on-error: true

@@ -685,6 +685,8 @@ uv run bumpcheck bench gate --dir bench/regression --split dev --policy bench/re
 
 The dataset lives in `bench/regression/` (tracked candidates, labels, minimal snapshots, and a policy with pinned `expected_verdicts`). The gate fails on missing/stale results, ignored or disputed labels, evaluation errors, sample sizes below policy minimums, false-safe `BROKE` cases, and verdicts that differ from `expected_verdicts`. `UNKNOWN` is reported as abstention and is not counted as false-safe.
 
+The gate reports false-safe, recall, and precision figures. These are regression-set results on 15 synthetic cases, not accuracy measurements. Use the release-time accuracy gate below for held-out evaluation.
+
 ## Accuracy gate (local, release-time)
 
 Run the real accuracy check locally before a release, against a held-out test split:

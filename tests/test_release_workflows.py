@@ -77,8 +77,11 @@ def test_release_id_token_write_is_only_on_publish_job() -> None:
 def test_ci_runs_non_blocking_committed_regression_gate() -> None:
     workflow = _load_workflow("ci.yml")
     raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-    gate = workflow["jobs"]["accuracy-gate"]
+    gate = workflow["jobs"]["regression-gate"]
     commands = [str(step.get("run", "")) for step in gate.get("steps", [])]
+
+    assert gate.get("name") == "regression-gate"
+    assert "accuracy-gate" not in workflow["jobs"]
 
     assert gate.get("continue-on-error") is True
     assert "flip to blocking after one green CI run on main" in raw
