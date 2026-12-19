@@ -16,13 +16,22 @@ import time
 import urllib.parse
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import cast, get_args
+from typing import Any, cast, get_args
 
 from packaging.utils import canonicalize_name
 
 from bumpcheck.bench import github
+from bumpcheck.bench.frame import (
+    FRAME_FILENAME,
+    build_frame_record,
+    load_frame,
+    restore_from_frame,
+    stratum_counts,
+    stratum_for,
+    write_frame,
+)
 from bumpcheck.bench.github import (
     GitHubClient,
     GitHubError,
@@ -106,6 +115,10 @@ class SearchItem:
     title: str
     login: str
     created_at: str
+    window_start: str = ""
+    window_end: str = ""
+    page: int | None = None
+    ci_status: CIStatus = "any"
 
 
 @dataclass(frozen=True)
@@ -208,7 +221,14 @@ def _iter_window(
     for page in range(1, pages + 1):
         items = _fetch_search_page(client, bot, start, end, page, ci_status, dependabot_label)
         items.sort(key=lambda item: (item.created_at, item.number))
-        yield from items
+        metadata = {
+            "window_start": start.isoformat(),
+            "window_end": end.isoformat(),
+            "page": page,
+            "ci_status": cast(CIStatus, ci_status),
+        }
+        for item in items:
+            yield replace(item, **metadata)
         if len(items) < PAGE_SIZE:
             break
 
@@ -798,6 +818,7 @@ def _mine_case(
             pr_number=item.number,
         )
 
+    candidate_split = _split_for(item.repo)
     return Candidate(
         case_id=f"{item.repo}#{item.number}",
         repo=item.repo,
@@ -823,9 +844,10 @@ def _mine_case(
         label_suggestion=label_suggestion,
         failure_excerpts=failure_excerpts,
         later_fix_commits=later_fixes,
-        split=_split_for(item.repo),
+        split=candidate_split,
         rerun_flaky=flaky,
         sampled_by=ci_status,
+        stratum=stratum_for(candidate_split, ci_status),
         autoclosed=autoclosed,
     )
 
@@ -938,6 +960,8 @@ def _retry_pass(
     repo_counts: Counter[str],
     candidates_path: Path,
     excluded_path: Path,
+    frame_path: Path,
+    frame_records: dict[str, dict[str, Any]],
 ) -> tuple[int, int]:
     retried = 0
     recovered = 0
@@ -966,17 +990,42 @@ def _retry_pass(
                 logs=logs,
                 ci_status=ci_status,
             )
+        split = _split_for(repo)
         if isinstance(result, Candidate):
-            candidates[case_id] = result.model_dump()
+            payload = result.model_dump()
+            candidates[case_id] = payload
             excluded.pop(case_id, None)
             repo_counts[repo] += 1
             recovered += 1
             outcome = f"kept ({result.label_suggestion})"
+            frame_records[case_id] = build_frame_record(
+                case_id=case_id,
+                repo=repo,
+                pr_number=number,
+                split=result.split,
+                sampled_by=result.sampled_by,
+                outcome="kept",
+                record=payload,
+                bot=result.bot,
+                label_suggestion=result.label_suggestion,
+            )
         else:
-            excluded[case_id] = result.model_dump()
+            payload = result.model_dump()
+            excluded[case_id] = payload
             outcome = f"excluded ({result.reason})"
+            frame_records[case_id] = build_frame_record(
+                case_id=case_id,
+                repo=repo,
+                pr_number=number,
+                split=split,
+                sampled_by=ci_status,
+                outcome="excluded",
+                record=payload,
+                reason=result.reason,
+            )
         _write_jsonl(candidates_path, candidates)
         _write_jsonl(excluded_path, excluded)
+        write_frame(frame_path, frame_records)
         print(f"[retry] {case_id} -> {outcome}", file=sys.stderr)
     return retried, recovered
 
@@ -1037,6 +1086,7 @@ def _build_summary(
     *,
     retried: int = 0,
     recovered: int = 0,
+    frame: dict[str, dict[str, Any]] | None = None,
 ) -> Summary:
     labels = Counter(str(record.get("label_suggestion", "")) for record in candidates.values())
     reasons = Counter(str(record.get("reason", "")) for record in excluded.values())
@@ -1056,6 +1106,8 @@ def _build_summary(
         search_calls=client.search_calls,
         retried=retried,
         recovered=recovered,
+        frame_records=len(frame or {}),
+        strata=stratum_counts(frame or {}),
     )
 
 
@@ -1067,8 +1119,11 @@ def _write_summary(
     *,
     retried: int = 0,
     recovered: int = 0,
+    frame: dict[str, dict[str, Any]] | None = None,
 ) -> Summary:
-    summary = _build_summary(candidates, excluded, client, retried=retried, recovered=recovered)
+    summary = _build_summary(
+        candidates, excluded, client, retried=retried, recovered=recovered, frame=frame
+    )
     (out / "summary.json").write_text(
         json.dumps(summary.model_dump(), indent=2) + "\n", encoding="utf-8"
     )
@@ -1133,8 +1188,11 @@ def mine(
     out.mkdir(parents=True, exist_ok=True)
     candidates_path = out / "candidates.jsonl"
     excluded_path = out / "excluded.jsonl"
+    frame_path = out / FRAME_FILENAME
     candidates = _load_records(candidates_path)
     excluded = _load_records(excluded_path)
+    frame_records = load_frame(frame_path)
+    restore_from_frame(frame_records, candidates, excluded)
     seen = set(candidates)
     for case_id, record in excluded.items():
         if str(record.get("reason", "")) not in retry_reasons:
@@ -1157,6 +1215,8 @@ def mine(
                 repo_counts=repo_counts,
                 candidates_path=candidates_path,
                 excluded_path=excluded_path,
+                frame_path=frame_path,
+                frame_records=frame_records,
             )
             seen = set(candidates) | set(excluded)
         if len(candidates) < limit:
@@ -1186,16 +1246,47 @@ def mine(
                         logs=logs,
                         ci_status=cast(CIStatus, ci_status),
                     )
+                sampled_by = item.ci_status or cast(CIStatus, ci_status)
                 if isinstance(result, Candidate):
-                    candidates[case_id] = result.model_dump()
+                    payload = result.model_dump()
+                    candidates[case_id] = payload
                     repo_counts[item.repo] += 1
                     outcome = f"kept ({result.label_suggestion})"
+                    frame_records[case_id] = build_frame_record(
+                        case_id=case_id,
+                        repo=item.repo,
+                        pr_number=item.number,
+                        split=result.split,
+                        sampled_by=result.sampled_by,
+                        outcome="kept",
+                        record=payload,
+                        bot=result.bot,
+                        window_start=item.window_start,
+                        window_end=item.window_end,
+                        page=item.page,
+                        label_suggestion=result.label_suggestion,
+                    )
                 else:
-                    excluded[case_id] = result.model_dump()
+                    payload = result.model_dump()
+                    excluded[case_id] = payload
                     outcome = f"excluded ({result.reason})"
+                    frame_records[case_id] = build_frame_record(
+                        case_id=case_id,
+                        repo=item.repo,
+                        pr_number=item.number,
+                        split=_split_for(item.repo),
+                        sampled_by=sampled_by,
+                        outcome="excluded",
+                        record=payload,
+                        window_start=item.window_start,
+                        window_end=item.window_end,
+                        page=item.page,
+                        reason=result.reason,
+                    )
                 seen.add(case_id)
                 _write_jsonl(candidates_path, candidates)
                 _write_jsonl(excluded_path, excluded)
+                write_frame(frame_path, frame_records)
                 print(
                     f"[{len(candidates)}/{limit}] {case_id} -> {outcome}",
                     file=sys.stderr,
@@ -1212,6 +1303,7 @@ def mine(
             active_client,
             retried=retried,
             recovered=recovered,
+            frame=frame_records,
         )
         print(
             f"stopped after GitHub error; saved {len(candidates)} candidate(s) and "
@@ -1229,6 +1321,7 @@ def mine(
             active_client,
             retried=retried,
             recovered=recovered,
+            frame=frame_records,
         )
         print(
             f"interrupted; saved {len(candidates)} candidate(s) and "
@@ -1246,6 +1339,7 @@ def mine(
         active_client,
         retried=retried,
         recovered=recovered,
+        frame=frame_records,
     )
 
     print(
@@ -1257,5 +1351,5 @@ def mine(
     if summary.reasons:
         print("  reasons: " + ", ".join(f"{key}={value}" for key, value in summary.reasons.items()))
     print(f"  api calls: {summary.api_calls} (cache hits: {summary.cache_hits})")
-    print(f"  wrote: {candidates_path}, {excluded_path}, {out / 'summary.json'}")
+    print(f"  wrote: {candidates_path}, {excluded_path}, {frame_path}, {out / 'summary.json'}")
     return 0

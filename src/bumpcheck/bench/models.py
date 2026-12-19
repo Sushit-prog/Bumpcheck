@@ -97,6 +97,7 @@ class Candidate(BaseModel):
     split: Split
     rerun_flaky: bool = False
     sampled_by: CIStatus = "any"
+    stratum: str = "any"
     label: str | None = None
     autoclosed: bool = False
 
@@ -131,3 +132,5 @@ class Summary(BaseModel):
     search_calls: int = 0
     retried: int = 0
     recovered: int = 0
+    frame_records: int = 0
+    strata: dict[str, int] = Field(default_factory=dict)

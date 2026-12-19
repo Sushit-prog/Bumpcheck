@@ -5,7 +5,7 @@ import json
 import os
 import urllib.error
 import urllib.parse
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -933,6 +933,7 @@ def test_progress_lines_report_kept_and_excluded_without_token(
     assert {path.name for path in out.iterdir()} == {
         "candidates.jsonl",
         "excluded.jsonl",
+        "frame.jsonl",
         "summary.json",
     }
 
@@ -973,13 +974,16 @@ def test_interrupt_saves_sorted_files_and_resume_matches_full_run(
     assert {path.name for path in part_out.iterdir()} == {
         "candidates.jsonl",
         "excluded.jsonl",
+        "frame.jsonl",
         "summary.json",
     }
+    full_frame_bytes = (full_out / "frame.jsonl").read_bytes()
 
     _, resumed = _mine_into(tmp_path, FakeMulti(titles), out_name="part", cache_name="cache_part")
     assert resumed == 0
     assert (part_out / "candidates.jsonl").read_bytes() == candidates_bytes
     assert (part_out / "excluded.jsonl").read_bytes() == excluded_bytes
+    assert (part_out / "frame.jsonl").read_bytes() == full_frame_bytes
     resumed_ids = _sorted_case_ids(part_out / "candidates.jsonl")
     assert len(resumed_ids) == len(set(resumed_ids)) == 3
 
@@ -1546,3 +1550,44 @@ def test_fatal_error_mid_run_saves_progress_then_raises(
 
     err = capsys.readouterr().err
     assert "stopped after GitHub error; saved 1 candidate(s) and 0 exclusion(s)" in err
+
+
+def test_frame_records_stratum_and_window_metadata(tmp_path: Path) -> None:
+    fake = FakeGitHub()
+    candidate, out = _candidate(tmp_path, fake, ci_status="failure")
+    frames = _read_jsonl(out / "frame.jsonl")
+
+    assert len(frames) == 1
+    frame = frames[0]
+    assert frame["case_id"] == candidate["case_id"]
+    assert frame["split"] == candidate["split"]
+    assert frame["sampled_by"] == "failure"
+    assert frame["stratum"] == f"{candidate['split']}:failure"
+    assert frame["outcome"] == "kept"
+    assert frame["label_suggestion"] == candidate["label_suggestion"]
+    assert date(2026, 1, 1) <= date.fromisoformat(frame["window_start"]) < date(2026, 2, 1)
+    assert date.fromisoformat(frame["window_end"]) - date.fromisoformat(
+        frame["window_start"]
+    ) == timedelta(days=7)
+    assert frame["page"] == 1
+    assert candidate["stratum"] == f"{candidate['split']}:failure"
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["frame_records"] == 1
+    assert summary["strata"] == {frame["stratum"]: 1}
+
+
+def test_frame_restores_progress_when_candidate_files_are_missing(tmp_path: Path) -> None:
+    fake = FakeGitHub()
+    out = _run(tmp_path, fake, limit=10)
+    candidates_before = (out / "candidates.jsonl").read_bytes()
+    (out / "candidates.jsonl").unlink()
+    (out / "excluded.jsonl").unlink()
+    pr_calls_before = len([call for call in fake.calls if "/pulls/" in call["url"]])
+
+    code = _mine_into(tmp_path, fake, limit=10)[1]
+
+    assert code == 0
+    assert (out / "candidates.jsonl").read_bytes() == candidates_before
+    pr_calls_after = len([call for call in fake.calls if "/pulls/" in call["url"]])
+    assert pr_calls_after == pr_calls_before
+    assert len(_read_jsonl(out / "frame.jsonl")) == 1
