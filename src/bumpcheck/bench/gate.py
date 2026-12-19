@@ -13,6 +13,7 @@ from bumpcheck.bench.eval import (
     current_fingerprint,
     load_results,
 )
+from bumpcheck.bench.freeze import require_frozen_pipeline
 from bumpcheck.bench.labels import load_candidates, load_labels
 from bumpcheck.bench.report import _join_current_labels, _table, _verdict, format_rate
 
@@ -105,8 +106,16 @@ def run_gate(
     split: str = "test",
     policy_path: Path | None = None,
     fingerprint: Mapping[str, Any] | None = None,
+    acknowledge_unfrozen: bool = False,
+    project_root: Path | None = None,
 ) -> GateResult:
     base = Path(directory)
+    if split == "test":
+        require_frozen_pipeline(
+            base,
+            acknowledge_unfrozen=acknowledge_unfrozen,
+            project_root=project_root,
+        )
     policy = load_policy(policy_path)
     candidates = load_candidates(base / "candidates.jsonl")
     labels = load_labels(base / "labels.jsonl")

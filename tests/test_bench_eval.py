@@ -10,6 +10,7 @@ from typing import Any
 from bumpcheck.apidiff import ApiChange, ApiDiffResult
 from bumpcheck.bench import eval as bench_eval
 from bumpcheck.bench import eval_worker, report
+from bumpcheck.bench.freeze import write_freeze
 from bumpcheck.bench.labels import Label
 from bumpcheck.models import Bump
 from bumpcheck.rules import decide
@@ -23,10 +24,11 @@ def write_case(
     split: str = "dev",
     rounds: tuple[str, ...] = ("BROKE",),
     case_id: str = "owner/repo#1",
+    repo: str = "owner/repo",
 ) -> dict:
     candidate = {
         "case_id": case_id,
-        "repo": "owner/repo",
+        "repo": repo,
         "pr_number": 1,
         "package": "pkg",
         "old_version": "1.0.0",
@@ -205,7 +207,7 @@ def test_eval_defaults_to_dev_and_logs_test_runs(tmp_path: Path) -> None:
     write_case(tmp_path, split="dev")
     other = tmp_path / "other"
     other.mkdir()
-    write_case(other, split="test", case_id="owner/repo#2")
+    write_case(other, split="test", case_id="other/repo#2", repo="other/repo")
     (tmp_path / "candidates.jsonl").write_text(
         (tmp_path / "candidates.jsonl").read_text(encoding="utf-8")
         + (other / "candidates.jsonl").read_text(encoding="utf-8"),
@@ -233,6 +235,7 @@ def test_eval_defaults_to_dev_and_logs_test_runs(tmp_path: Path) -> None:
     assert dev[0]["split"] == "dev"
     assert len(calls) == 1
 
+    write_freeze(tmp_path)
     test = bench_eval.evaluate(
         tmp_path, split="test", fingerprint=fingerprint, runner=simple_runner
     )

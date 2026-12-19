@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from bumpcheck.bench.eval import RESULTS_SCHEMA_VERSION
+from bumpcheck.bench.freeze import write_freeze
 from bumpcheck.bench.gate import load_policy, render_gate, run_gate
 from bumpcheck.bench.labels import load_candidates, load_labels
 
@@ -90,6 +91,7 @@ def _base(
         json.dumps(policy or {"min_broke": 0, "min_ok": 0}),
         encoding="utf-8",
     )
+    write_freeze(tmp_path, force=True)
     return tmp_path
 
 

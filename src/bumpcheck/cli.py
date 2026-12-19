@@ -1109,6 +1109,11 @@ def bench_eval(
         "--jobs",
         help="Number of concurrent worker processes.",
     ),
+    acknowledge_unfrozen: bool = typer.Option(
+        False,
+        "--acknowledge-unfrozen",
+        help="Allow a test split whose FREEZE.json hashes do not match the current pipeline.",
+    ),
 ) -> None:
     """Evaluate labeled benchmark cases against snapshots."""
     if timeout <= 0:
@@ -1129,6 +1134,7 @@ def bench_eval(
             force=force,
             case_ids=set(case or ()),
             jobs=jobs,
+            acknowledge_unfrozen=acknowledge_unfrozen,
         )
     except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
@@ -1187,6 +1193,11 @@ def bench_gate(
         "--format",
         help="Gate output format.",
     ),
+    acknowledge_unfrozen: bool = typer.Option(
+        False,
+        "--acknowledge-unfrozen",
+        help="Allow a test split whose FREEZE.json hashes do not match the current pipeline.",
+    ),
 ) -> None:
     """Check benchmark results against a regression policy."""
     try:
@@ -1198,6 +1209,7 @@ def bench_gate(
             dir,
             split=split.value,
             policy_path=policy_path,
+            acknowledge_unfrozen=acknowledge_unfrozen,
         )
         text = render_gate(result, output_format=output_format.value)
     except (ValueError, OSError) as exc:

@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from bumpcheck import cli
+from bumpcheck.bench.freeze import write_freeze
 from bumpcheck.bench.gate import GateCheck, GateResult
 from bumpcheck.bench.labels import load_labels
 from bumpcheck.bench.snapshot import case_slug
@@ -468,6 +469,7 @@ def test_bench_gate_exits_one_when_policy_fails(tmp_path: Path, monkeypatch) -> 
 
 def test_bench_gate_exits_two_on_invalid_policy(tmp_path: Path) -> None:
     directory = _base(tmp_path, labels=[_label("owner/repo#1", "OK")])
+    write_freeze(directory)
     policy_path = directory / "gate-policy.json"
     policy_path.write_text('{"unknown": 1}\n', encoding="utf-8")
 

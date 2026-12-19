@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from bumpcheck.bench.freeze import require_frozen_pipeline
 from bumpcheck.bench.labels import Label, load_candidates, load_labels
 
 Split = str
@@ -293,8 +294,16 @@ def evaluate(
     fingerprint: dict[str, Any] | None = None,
     runner: Runner | None = None,
     jobs: int = 1,
+    acknowledge_unfrozen: bool = False,
+    project_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     base = Path(directory)
+    if split == "test":
+        require_frozen_pipeline(
+            base,
+            acknowledge_unfrozen=acknowledge_unfrozen,
+            project_root=project_root,
+        )
     candidates = load_candidates(base / "candidates.jsonl")
     labels = load_labels(base / "labels.jsonl")
     truths = _label_records(labels)

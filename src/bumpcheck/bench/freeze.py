@@ -8,12 +8,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+import bumpcheck.verdict as verdict_module
 from bumpcheck.bench.labels import load_candidates
 from bumpcheck.bench.snapshot import case_slug
 from bumpcheck.verdict import PIPELINE_VERSION
 
 FREEZE_FILENAME = "FREEZE.json"
 FREEZE_VERSION = 1
+_INITIAL_PIPELINE_VERSION = PIPELINE_VERSION
+
+
+def _current_pipeline_version() -> str:
+    if PIPELINE_VERSION != _INITIAL_PIPELINE_VERSION:
+        return PIPELINE_VERSION
+    return str(verdict_module.PIPELINE_VERSION)
 
 
 class FreezeError(ValueError):
@@ -147,7 +155,7 @@ def build_freeze_manifest(
         "frozen_dev_repos": frozen_dev_repos,
         "retired_repos": retired_repos,
         "file_sha256": file_hashes,
-        "pipeline_version": PIPELINE_VERSION,
+        "pipeline_version": _current_pipeline_version(),
         "pipeline_sha256": pipeline_hashes(project_root),
     }
 
@@ -193,7 +201,7 @@ def check_frozen_pipeline(
     """Return human-readable mismatch descriptions; empty means frozen state matches."""
     manifest = load_freeze(directory)
     problems: list[str] = []
-    expected_version = expected_pipeline_version or PIPELINE_VERSION
+    expected_version = expected_pipeline_version or _current_pipeline_version()
     frozen_version = manifest.get("pipeline_version")
     if frozen_version != expected_version:
         problems.append(
