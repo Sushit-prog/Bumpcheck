@@ -59,3 +59,12 @@ jobs:
         with:
           generate_release_notes: true
           files: dist/*
+
+  smoke:
+    name: Post-release smoke
+    needs: publish
+    uses: ./.github/workflows/post-release-smoke.yml
+    with:
+      version: ${{ github.ref_name }}
+    permissions:
+      contents: read

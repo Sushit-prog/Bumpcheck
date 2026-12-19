@@ -8,6 +8,12 @@ on:
       version:
         description: Published bumpcheck-py version to smoke test.
         required: true
+  workflow_call:
+    inputs:
+      version:
+        description: Published bumpcheck-py version to smoke test, with or without a leading v.
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -28,10 +34,12 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          CALL_VERSION: ${{ inputs.version }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          version="${INPUT_VERSION:-${RELEASE_TAG#v}}"
+          call_version="${CALL_VERSION#v}"
+          version="${call_version:-${INPUT_VERSION:-${RELEASE_TAG#v}}}"
           if [ -z "$version" ]; then
             echo "::error::Could not resolve a published version."
             exit 2
@@ -88,16 +96,17 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
+          CALL_VERSION: ${{ inputs.version }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          version="${INPUT_VERSION:-${RELEASE_TAG#v}}"
+          call_version="${CALL_VERSION#v}"
+          version="${call_version:-${INPUT_VERSION:-${RELEASE_TAG#v}}}"
           if [ -z "$version" ]; then
             echo "::error::Could not resolve a published version."
             exit 2
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
       - name: Wait for PyPI package
         shell: bash
@@ -120,7 +129,7 @@ jobs:
       - name: Check out released action
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ steps.version.outputs.tag }}
+          ref: v${{ steps.version.outputs.version }}
           fetch-depth: 1
 
       - name: Run action with default bumpcheck-version
