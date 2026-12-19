@@ -34,6 +34,7 @@ from bumpcheck.bench.merge import merge_into_dev as run_merge_into_dev
 from bumpcheck.bench.mine import mine as run_mine
 from bumpcheck.bench.report import write_report
 from bumpcheck.bench.snapshot import directory_size, snapshot_case, snapshot_path
+from bumpcheck.bench.worksheet import export_worksheet, import_worksheet
 from bumpcheck.check import check as run_check
 from bumpcheck.check import format_markdown, format_text
 from bumpcheck.envfile import EnvFileError, has_token, load_env
@@ -628,6 +629,84 @@ def bench_label(
         raise typer.Exit(code=2) from exc
     if code:
         raise typer.Exit(code=code)
+
+
+@bench_app.command("label-export")
+def bench_label_export(
+    dir: Path = typer.Option(
+        ...,
+        "--dir",
+        help="Directory containing candidates.jsonl and labels.jsonl.",
+    ),
+    out: Path = typer.Option(
+        ...,
+        "--out",
+        help="CSV worksheet path to write.",
+    ),
+    round: int = typer.Option(1, "--round", help="Review round (1 or greater)."),
+    only: OnlySuggestionChoice | None = typer.Option(
+        None,
+        "--only",
+        help="Only export cases with this miner suggestion (hidden from the worksheet).",
+    ),
+    sample: float | None = typer.Option(
+        None,
+        "--sample",
+        help="Export this fraction of selected cases (with --seed).",
+    ),
+    seed: int = typer.Option(0, "--seed", help="Seed for --sample."),
+    case: list[str] | None = typer.Option(
+        None,
+        "--case",
+        help="Only export this case id; repeatable.",
+    ),
+) -> None:
+    """Export a blind CSV worksheet for unlabeled cases."""
+    try:
+        count = export_worksheet(
+            dir,
+            out,
+            round=round,
+            only=only.value if only is not None else None,
+            sample=sample,
+            seed=seed,
+            requested_ids=case,
+        )
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"wrote {count} case(s) to {out}")
+
+
+@bench_app.command("label-import")
+def bench_label_import(
+    dir: Path = typer.Option(
+        ...,
+        "--dir",
+        help="Directory containing candidates.jsonl and labels.jsonl.",
+    ),
+    source: Path = typer.Option(
+        ...,
+        "--from",
+        help="Filled CSV worksheet to import.",
+    ),
+    round: int = typer.Option(1, "--round", help="Review round (1 or greater)."),
+    replace: bool = typer.Option(
+        False,
+        "--replace",
+        help="Replace an existing label when the worksheet has a different label.",
+    ),
+) -> None:
+    """Validate and import a filled label worksheet."""
+    try:
+        counts = import_worksheet(dir, source, round=round, replace=replace)
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(
+        f"imported: {counts['imported']} new, {counts['replaced']} replaced, "
+        f"{counts['unchanged']} unchanged, {counts['skipped_blank']} blank skipped"
+    )
 
 
 @bench_app.command("label-stats")
