@@ -168,24 +168,24 @@ def test_cli_freeze_writes_and_refuses_overwrite_until_force(tmp_path: Path) -> 
     assert forced.exit_code == 0, forced.output
 
 
-def test_merge_into_dev_forces_dev_dedupes_and_copies_labels_and_snapshots(
+def test_merge_into_dev_preserves_dev_split_dedupes_and_copies_labels_and_snapshots(
     tmp_path: Path,
 ) -> None:
     destination = _bench_dir(
         tmp_path / "into",
-        candidates=[_candidate("acme/existing#1", split="dev")],
-        labels=[_label("acme/existing#1")],
-        snapshots=[_candidate("acme/existing#1", split="dev")],
+        candidates=[_candidate("acme/dev#1", split="dev")],
+        labels=[_label("acme/dev#1")],
+        snapshots=[_candidate("acme/dev#1", split="dev")],
     )
     source_a = _bench_dir(
         tmp_path / "source-a",
         candidates=[
-            _candidate("acme/existing#1", split="test"),
-            _candidate("acme/retired#2", split="test"),
+            _candidate("acme/dev#1", split="dev"),
+            _candidate("acme/retired#2", split="dev"),
         ],
         labels=[
             _label(
-                "acme/existing#1",
+                "acme/dev#1",
                 "BROKE",
                 break_category="api_break",
                 evidence_kind="log_names_package",
@@ -194,13 +194,13 @@ def test_merge_into_dev_forces_dev_dedupes_and_copies_labels_and_snapshots(
             ),
             _label("acme/retired#2"),
         ],
-        snapshots=[_candidate("acme/retired#2", split="test")],
+        snapshots=[_candidate("acme/retired#2", split="dev")],
     )
     source_b = _bench_dir(
         tmp_path / "source-b",
-        candidates=[_candidate("acme/other#3", split="test")],
+        candidates=[_candidate("acme/other#3", split="dev")],
         labels=[_label("acme/other#3")],
-        snapshots=[_candidate("acme/other#3", split="test")],
+        snapshots=[_candidate("acme/other#3", split="dev")],
     )
 
     report = merge_into_dev([source_a, source_b], destination)
@@ -220,7 +220,7 @@ def test_merge_into_dev_forces_dev_dedupes_and_copies_labels_and_snapshots(
         "test": 0,
     }
     candidates = load_candidates(destination / "candidates.jsonl")
-    assert set(candidates) == {"acme/existing#1", "acme/retired#2", "acme/other#3"}
+    assert set(candidates) == {"acme/dev#1", "acme/retired#2", "acme/other#3"}
     assert all(candidate["split"] == "dev" for candidate in candidates.values())
     assert sorted((destination / "snapshots").iterdir()) == sorted(
         destination / "snapshots" / case_slug(candidates[case_id]) for case_id in sorted(candidates)
@@ -228,9 +228,8 @@ def test_merge_into_dev_forces_dev_dedupes_and_copies_labels_and_snapshots(
     labels = load_labels(destination / "labels.jsonl")
     assert ("acme/retired#2", 1) in labels
     assert ("acme/other#3", 1) in labels
-    assert ("acme/existing#1", 2) in labels
+    assert ("acme/dev#1", 2) in labels
 
-    # Idempotent: a second merge changes nothing.
     before_bytes = {
         name: (destination / name).read_bytes() for name in ("candidates.jsonl", "labels.jsonl")
     }
@@ -241,17 +240,176 @@ def test_merge_into_dev_forces_dev_dedupes_and_copies_labels_and_snapshots(
     } == before_bytes
 
 
-def test_cli_merge_into_dev_reports_counts_and_is_idempotent(tmp_path: Path) -> None:
+def test_merge_into_dev_rejects_test_repo_import(tmp_path: Path) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[_candidate("acme/existing#1", split="test")],
+        labels=[_label("acme/existing#1")],
+    )
+
+    with pytest.raises(ValueError, match="test split by mine._split_for"):
+        merge_into_dev([source], destination)
+
+    assert load_candidates(destination / "candidates.jsonl") == {}
+
+
+def test_merge_into_dev_rejects_stored_split_inconsistent_with_hash(tmp_path: Path) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[_candidate("acme/existing#1", split="dev")],
+        labels=[_label("acme/existing#1")],
+    )
+
+    with pytest.raises(ValueError, match="split mismatch for repo 'acme/existing'"):
+        merge_into_dev([source], destination)
+
+
+def test_merge_into_dev_rejects_existing_repo_split_overlap(tmp_path: Path) -> None:
     destination = _bench_dir(
         tmp_path / "into",
-        candidates=[_candidate("acme/existing#1")],
-        labels=[_label("acme/existing#1")],
+        candidates=[_candidate("acme/existing#9", split="test")],
+        labels=[_label("acme/existing#9")],
     )
     source = _bench_dir(
         tmp_path / "source",
-        candidates=[_candidate("acme/retired#2", split="test")],
+        candidates=[_candidate("acme/retired#2", split="dev")],
+    )
+
+    with pytest.raises(ValueError, match="merge-into-dev requires a dev-only destination"):
+        merge_into_dev([source], destination)
+
+
+def test_merge_into_dev_rejects_duplicate_case_with_conflicting_payload(tmp_path: Path) -> None:
+    destination = _bench_dir(
+        tmp_path / "into",
+        candidates=[_candidate("acme/dev#1", split="dev")],
+        labels=[_label("acme/dev#1")],
+    )
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[_candidate("acme/dev#1", split="test")],
+    )
+
+    with pytest.raises(ValueError, match="split mismatch for repo 'acme/dev'"):
+        merge_into_dev([source], destination)
+
+
+def test_merge_into_dev_rejects_missing_split_value(tmp_path: Path) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    bad = _candidate("acme/dev#1", split="dev")
+    bad.pop("split")
+    source = _bench_dir(tmp_path / "source", candidates=[bad])
+
+    with pytest.raises(ValueError, match="missing or invalid split value"):
+        merge_into_dev([source], destination)
+
+
+def test_merge_into_dev_rejects_invalid_split_value(tmp_path: Path) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    bad = {**_candidate("acme/dev#1", split="dev"), "split": "prod"}
+    source = _bench_dir(tmp_path / "source", candidates=[bad])
+
+    with pytest.raises(ValueError, match="invalid split value 'prod'"):
+        merge_into_dev([source], destination)
+
+
+def test_merge_into_dev_rejects_duplicate_repo_pr_keys_in_destination(tmp_path: Path) -> None:
+    destination = _bench_dir(
+        tmp_path / "into",
+        candidates=[
+            _candidate("acme/dev#1", split="dev"),
+            {
+                **_candidate("acme/dev#1", split="dev"),
+                "case_id": "acme/dev#1b",
+                "repo": "acme/dev",
+                "pr_number": 1,
+            },
+        ],
+        labels=[_label("acme/dev#1")],
+    )
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[_candidate("acme/other#3", split="dev")],
+    )
+
+    with pytest.raises(ValueError, match="duplicate repo/pr keys with different case IDs"):
+        merge_into_dev([source], destination)
+
+
+def test_merge_into_dev_allows_multiple_prs_from_same_dev_repo(tmp_path: Path) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[
+            _candidate("acme/retired#2", split="dev"),
+            _candidate("acme/retired#3", split="dev"),
+        ],
+        labels=[_label("acme/retired#2"), _label("acme/retired#3")],
+    )
+
+    report = merge_into_dev([source], destination)
+
+    assert report.after["candidates"] == 2
+    candidates = load_candidates(destination / "candidates.jsonl")
+    assert set(candidates) == {"acme/retired#2", "acme/retired#3"}
+
+
+def test_merge_into_dev_empty_import_is_noop(tmp_path: Path) -> None:
+    destination = _bench_dir(
+        tmp_path / "into",
+        candidates=[_candidate("acme/dev#1", split="dev")],
+        labels=[_label("acme/dev#1")],
+    )
+    candidates_before = (destination / "candidates.jsonl").read_text(encoding="utf-8")
+
+    report = merge_into_dev([], destination)
+
+    assert report.before == report.after
+    assert (destination / "candidates.jsonl").read_text(encoding="utf-8") == candidates_before
+    assert load_candidates(destination / "candidates.jsonl") == {
+        "acme/dev#1": {
+            "case_id": "acme/dev#1",
+            "repo": "acme/dev",
+            "pr_number": 1,
+            "package": "pkg",
+            "old_version": "1.0.0",
+            "new_version": "2.0.0",
+            "split": "dev",
+            "sampled_by": "failure",
+        }
+    }
+    assert ("acme/dev#1", 1) in load_labels(destination / "labels.jsonl")
+
+
+def test_merge_into_dev_rejects_frozen_test_repo_overlap(tmp_path: Path) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    frozen = _bench_dir(
+        tmp_path / "frozen",
+        candidates=[_candidate("acme/existing#9", split="test")],
+        labels=[_label("acme/existing#9")],
+    )
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[_candidate("acme/existing#10", split="test")],
+    )
+
+    with pytest.raises(ValueError, match="protected as a test repository"):
+        merge_into_dev([source], destination, frozen_dirs=[frozen])
+
+
+def test_cli_merge_into_dev_reports_counts_and_is_idempotent(tmp_path: Path) -> None:
+    destination = _bench_dir(
+        tmp_path / "into",
+        candidates=[_candidate("acme/dev#1")],
+        labels=[_label("acme/dev#1")],
+    )
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[_candidate("acme/retired#2", split="dev")],
         labels=[_label("acme/retired#2")],
-        snapshots=[_candidate("acme/retired#2", split="test")],
+        snapshots=[_candidate("acme/retired#2", split="dev")],
     )
 
     result = runner.invoke(
@@ -279,3 +437,79 @@ def test_freeze_does_not_run_during_other_commands(tmp_path: Path) -> None:
     )
     assert not (directory / FREEZE_FILENAME).exists()
     assert not (Path(__file__).parent.parent / "bench" / "v0-candidates" / FREEZE_FILENAME).exists()
+
+def test_merge_into_dev_rejects_conflicting_case_id_across_sources(tmp_path: Path) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    source_a = _bench_dir(
+        tmp_path / "source-a",
+        candidates=[{**_candidate("acme/dev#1", split="dev"), "package": "pkg-a"}],
+    )
+    source_b = _bench_dir(
+        tmp_path / "source-b",
+        candidates=[{**_candidate("acme/dev#1", split="dev"), "package": "pkg-b"}],
+    )
+
+    with pytest.raises(ValueError, match="conflicting duplicate case_id"):
+        merge_into_dev([source_a, source_b], destination)
+
+    assert load_candidates(destination / "candidates.jsonl") == {}
+
+
+def test_merge_into_dev_rejects_duplicate_repo_pr_across_sources_different_case_id(
+    tmp_path: Path,
+) -> None:
+    destination = _bench_dir(tmp_path / "into", candidates=[], labels=[])
+    source_a = _bench_dir(
+        tmp_path / "source-a",
+        candidates=[_candidate("acme/dev#1", split="dev")],
+    )
+    source_b = _bench_dir(
+        tmp_path / "source-b",
+        candidates=[
+            {
+                **_candidate("acme/dev#1", split="dev"),
+                "case_id": "acme/dev#1b",
+                "repo": "acme/dev",
+                "pr_number": 1,
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError, match=r"repository/pr acme/dev#1 already exists"):
+        merge_into_dev([source_a, source_b], destination)
+
+    assert load_candidates(destination / "candidates.jsonl") == {}
+
+
+def test_merge_into_dev_rejects_same_case_id_with_different_metadata(tmp_path: Path) -> None:
+    destination = _bench_dir(
+        tmp_path / "into",
+        candidates=[{**_candidate("acme/dev#1", split="dev"), "package": "pkg-a"}],
+        labels=[_label("acme/dev#1")],
+    )
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[{**_candidate("acme/dev#1", split="dev"), "package": "pkg-b"}],
+    )
+    before = (destination / "candidates.jsonl").read_bytes()
+
+    with pytest.raises(ValueError, match="conflicting payload for existing case_id"):
+        merge_into_dev([source], destination)
+
+    assert (destination / "candidates.jsonl").read_bytes() == before
+
+
+def test_merge_into_dev_failed_validation_leaves_nonexistent_destination_unchanged(
+    tmp_path: Path,
+) -> None:
+    destination = tmp_path / "missing-into"
+    source = _bench_dir(
+        tmp_path / "source",
+        candidates=[_candidate("acme/existing#1", split="test")],
+    )
+
+    with pytest.raises(ValueError, match="test split by mine._split_for"):
+        merge_into_dev([source], destination)
+
+    assert not destination.exists()
+
