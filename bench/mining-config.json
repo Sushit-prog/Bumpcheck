@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "target_candidates": 200,
+  "min_new_repos": 20,
+  "max_per_repo": 2,
+  "split_rule": "mine._split_for",
+  "since_days": 180,
+  "window_days": 7,
+  "pages_per_window": 2,
+  "dedupe_against": [
+    "bench/v0-candidates",
+    "bench/v0-failures",
+    "bench/v0-failures-round2"
+  ],
+  "failure_signals": [
+    "ImportError",
+    "ModuleNotFoundError",
+    "AttributeError",
+    "TypeError",
+    "ValueError",
+    "does not have",
+    "has no attribute",
+    "unexpected keyword argument"
+  ],
+  "priority_weights": {
+    "failure_signal": 3,
+    "target_package": 2,
+    "version_crossing": 2,
+    "broke_suspect": 1
+  },
+  "classes": [
+    {
+      "name": "http_clients",
+      "packages": ["httpx", "requests", "aiohttp", "urllib3", "httpcore"],
+      "query_templates": ["({packages})"]
+    },
+    {
+      "name": "data_validation",
+      "packages": ["pydantic", "marshmallow", "attrs", "jsonschema", "cerberus"],
+      "query_templates": ["({packages})"]
+    },
+    {
+      "name": "cli_frameworks",
+      "packages": ["click", "typer", "rich", "argparse", "fire"],
+      "query_templates": ["({packages})"]
+    },
+    {
+      "name": "serialization",
+      "packages": ["orjson", "ujson", "msgpack", "pyyaml", "tomlkit"],
+      "query_templates": ["({packages})"]
+    },
+    {
+      "name": "async_task",
+      "packages": ["celery", "asyncio", "anyio", "trio", "APScheduler"],
+      "query_templates": ["({packages})"]
+    },
+    {
+      "name": "plugin_frameworks",
+      "packages": ["pytest", "pluggy", "setuptools", "flake8", "sqlalchemy"],
+      "query_templates": ["({packages})"]
+    }
+  ]
+}
