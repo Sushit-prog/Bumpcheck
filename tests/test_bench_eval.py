@@ -742,3 +742,58 @@ def test_no_usage_evidence_enrichment_matches_real_rules_output() -> None:
         "No usage found for pkg.Client (PARAMETER_REMOVED: m)",
         "No usage found for pkg.Other (OBJECT_REMOVED)",
     ]
+    assert [item["rule_id"] for item in refs] == ["R7", "R7"]
+
+
+def test_rules_fired_falls_back_to_fired_rule_ids_for_old_rows() -> None:
+    old_row = {"fired_rule_ids": {"bumpcheck": ["R8", "R4", "R8"]}}
+    assert bench_eval._rules_fired(old_row) == ["R4", "R8"]
+    new_row = {**old_row, "rules_fired": ["R10", "R4", "R10"]}
+    assert bench_eval._rules_fired(new_row) == ["R10", "R4"]
+    assert bench_eval._rules_fired({}) == []
+
+
+def test_evaluate_legacy_runner_without_rules_fired(tmp_path: Path) -> None:
+    write_case(tmp_path, split="dev")
+    payload = result_payload("LIKELY_BREAKING")
+
+    records = bench_eval.evaluate(tmp_path, split="dev", runner=lambda _case, _timeout: payload)
+
+    assert len(records) == 1
+    assert records[0]["results_schema_version"] == 4
+    assert records[0]["rules_fired"] == ["R2"]
+    assert records[0]["fired_rule_ids"] == {"bumpcheck": ["R2"]}
+
+
+def test_build_evidence_refs_preserves_rule_provenance() -> None:
+    evidence = (Evidence(kind="reason", summary="shared reason"),)
+    first = BumpVerdict(
+        package="pkg",
+        old_version="1.0.0",
+        new_version="1.1.0",
+        verdict="REVIEW",
+        rule_id="R4",
+        rationale="first",
+        evidence=evidence,
+    )
+    second = BumpVerdict(
+        package="pkg",
+        old_version="1.0.0",
+        new_version="1.1.0",
+        verdict="LIKELY_BREAKING",
+        rule_id="R5",
+        rationale="second",
+        evidence=evidence,
+    )
+
+    refs = eval_worker._build_evidence_refs((first, second), {})
+
+    assert [item["rule_id"] for item in refs] == ["R4", "R5"]
+    assert len(refs) == 2
+
+
+def test_empty_result_adds_rules_fired() -> None:
+    result = eval_worker._empty_result("missing_snapshot", {"always_safe": "SAFE"})
+    assert result["rules_fired"] == []
+    assert result["evidence_refs"] == []
+    assert result["fired_rule_ids"] == {}

@@ -788,3 +788,60 @@ def test_report_resamples_option_changes_bootstrap_header(tmp_path: Path) -> Non
 
     assert "(95%, stratified by split and label; seed=0; B=50)" in text
     assert "seed 0 and 50 resamples" in text
+
+
+def test_rules_label_cross_tab_covers_splits_and_old_rows(tmp_path: Path) -> None:
+    directory = base_dir(
+        tmp_path,
+        (
+            label("a", "BROKE", category="api_break"),
+            label("b", "OK"),
+            label("c", "BROKE", category="python_version_support"),
+            label("d", "OK"),
+        ),
+    )
+    write_candidates(directory)
+    legacy = record("a", "BROKE", "LIKELY_BREAKING", category="api_break", rules=["R4", "R7"])
+    legacy.pop("rules_fired", None)
+    modern = record(
+        "b",
+        "OK",
+        "SAFE",
+        rules=["R7"],
+        split="dev",
+    )
+    modern["rules_fired"] = ["R7", "R7"]
+    test_row = record(
+        "c",
+        "BROKE",
+        "LIKELY_BREAKING",
+        category="python_version_support",
+        rules=["R8"],
+        split="test",
+    )
+    test_row["rules_fired"] = ["R8"]
+    test_ok = record("d", "OK", "SAFE", rules=["R2"], split="test")
+    test_ok["rules_fired"] = ["R2"]
+    text = report.render_report(
+        directory, [legacy, modern, test_row, test_ok], split="dev", resamples=10
+    )
+
+    assert "## Rules by label" in text
+    assert "### dev" in text
+    assert "### test" in text
+    assert "### all" in text
+    dev_start = text.index("### dev")
+    test_start = text.index("### test")
+    all_start = text.index("### all")
+    dev_section = text[dev_start:test_start]
+    test_section = text[test_start:all_start]
+    all_section = text[all_start:]
+    assert "| R0 | 0 | 0 |" in dev_section
+    assert "| R4 | 1 | 0 |" in dev_section
+    assert "| R7 | 1 | 1 |" in dev_section
+    assert "| R10 | 0 | 0 |" in dev_section
+    assert "| E1 | 0 | 0 |" in dev_section
+    assert "| R8 | 1 | 0 |" in test_section
+    assert "| R2 | 0 | 1 |" in test_section
+    assert "| R8 | 1 | 0 |" in all_section
+    assert "| R4 | 1 | 0 |" in all_section

@@ -930,3 +930,92 @@ jobs:
         bytes_responses=bytes_responses,
     )
     assert "python-version matrix: none" in report
+
+
+def test_inspect_reports_rules_and_evidence_per_rule(tmp_path: Path) -> None:
+    directory = _setup(tmp_path, _candidate())
+    (directory / "eval").mkdir()
+    row = {
+        "case_id": "acme/widgets#1",
+        "fired_rule_ids": {"bumpcheck": ["R4", "R8"]},
+        "rules_fired": ["R4", "R8"],
+        "evidence_refs": [
+            {
+                "rule_id": "R4",
+                "kind": "api_change",
+                "summary": "removed https://user:pass@example.com/x?token=secret",
+                "file": "src/a.py",
+                "line": 10,
+                "symbol": "pkg.fn",
+            },
+            {
+                "rule_id": "R8",
+                "kind": "reason",
+                "summary": "requires_python tightened",
+                "file": None,
+                "line": None,
+                "symbol": None,
+            },
+        ],
+    }
+    (directory / "eval" / "results.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    json_responses, bytes_responses = _responses()
+    report = inspect_case(
+        "acme/widgets#1",
+        dir=directory,
+        client=FakeGitHub(json_responses, bytes_responses),  # type: ignore[arg-type]
+        pypi_fetch=_pypi_fetch(_default_pypi()),
+        max_pypi_lookups=0,
+    )
+
+    assert "rules fired: R4, R8" in report
+    assert "rule R4 evidence:" in report
+    assert "rule R8 evidence:" in report
+    assert "api_change: removed https://***@example.com/x (src/a.py:10)" in report
+    assert "reason: requires_python tightened" in report
+    assert "token=" not in report
+    assert "user:pass" not in report
+
+
+def test_inspect_rules_unavailable_without_eval_result(tmp_path: Path) -> None:
+    report = _inspect(tmp_path, _candidate())
+    assert "rules fired: unavailable (no eval result)" in report
+
+
+def test_inspect_batch_reports_rules_per_case(tmp_path: Path) -> None:
+    directory = _setup(tmp_path, _candidate(), _candidate(case_id="acme/widgets#2", pr_number=2))
+    (directory / "eval").mkdir()
+    rows = [
+        {
+            "case_id": "acme/widgets#1",
+            "fired_rule_ids": {"bumpcheck": ["R4"]},
+            "rules_fired": ["R4"],
+            "evidence_refs": [{"rule_id": "R4", "kind": "reason", "summary": "used"}],
+        },
+        {
+            "case_id": "acme/widgets#2",
+            "fired_rule_ids": {"bumpcheck": ["R8"]},
+            "evidence_refs": [],
+        },
+    ]
+    (directory / "eval" / "results.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+    )
+    json_responses, bytes_responses = _responses()
+    json_responses[f"{API}/repos/{REPO}/pulls/2"] = {
+        "base": {"full_name": REPO},
+        "head": {"full_name": REPO},
+    }
+    out = tmp_path / "report.txt"
+    run_inspect_batch(
+        directory,
+        out=out,
+        client=FakeGitHub(json_responses, bytes_responses),  # type: ignore[arg-type]
+        pypi_fetch=_pypi_fetch(_default_pypi()),
+        max_pypi_lookups=0,
+    )
+    text = out.read_text(encoding="utf-8")
+    assert "rules fired: R4" in text
+    assert "rule R4 evidence:" in text
+    assert "- reason: used" in text
+    assert "rules fired: R8" in text

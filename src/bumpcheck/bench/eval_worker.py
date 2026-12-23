@@ -237,6 +237,7 @@ def _build_evidence_refs(
     for bump in bumps:
         for item in bump.evidence:
             ref: dict[str, Any] = {
+                "rule_id": bump.rule_id,
                 "kind": item.kind,
                 "summary": item.summary,
                 "file": item.file,
@@ -251,10 +252,11 @@ def _build_evidence_refs(
                 and symbol in labels
             ):
                 ref["summary"] = f"No usage found for {symbol} ({labels[symbol]})"
-                key: tuple[Any, ...] = ("no_usage", symbol)
+                key: tuple[Any, ...] = ("no_usage", bump.rule_id, symbol)
             else:
                 key = (
                     "full",
+                    bump.rule_id,
                     ref["kind"],
                     ref["summary"],
                     ref["file"],
@@ -281,6 +283,7 @@ def _empty_result(
         },
         "fired_rule_ids": {},
         "evidence_refs": [],
+        "rules_fired": [],
         "parse_failures": 0,
         "runtime_s": 0.0,
         "error_kind": error_kind,
@@ -381,6 +384,7 @@ def run_case(payload: dict[str, Any]) -> dict[str, Any]:
         return {
             "verdicts": {"bumpcheck": verdict, **baselines},
             "fired_rule_ids": {"bumpcheck": fired},
+            "rules_fired": fired,
             "evidence_refs": evidence,
             "parse_failures": parse_failures["count"],
             "runtime_s": round(time.monotonic() - started, 4),

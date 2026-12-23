@@ -1,4 +1,10 @@
-"""Offline evaluation of labeled benchmark cases."""
+"""Offline evaluation of labeled benchmark cases.
+
+Results schema v4 is additive-only: newer rows may include ``rules_fired``
+(sorted, deduplicated rule ids) and ``evidence_refs[*].rule_id`` alongside the
+existing ``fired_rule_ids`` and ``evidence_refs`` fields. Older rows without
+these fields parse and report using ``fired_rule_ids`` as the fallback.
+"""
 
 from __future__ import annotations
 
@@ -78,6 +84,19 @@ def current_fingerprint(root: Path | None = None) -> dict[str, Any]:
         "source_sha256": source_sha,
         "source_files": count,
     }
+
+
+def _rules_fired(record: Mapping[str, Any]) -> list[str]:
+    """Return sorted, deduplicated fired rules, falling back to fired_rule_ids."""
+    direct = record.get("rules_fired")
+    if isinstance(direct, list):
+        return sorted({str(value) for value in direct})
+    fired = record.get("fired_rule_ids")
+    if isinstance(fired, dict):
+        values = fired.get("bumpcheck")
+        if isinstance(values, list):
+            return sorted({str(value) for value in values})
+    return []
 
 
 def load_results(path: Path) -> list[dict[str, Any]]:
@@ -276,6 +295,7 @@ def _unknown_result(error_kind: str, package: str | None = None) -> dict[str, An
         },
         "fired_rule_ids": {},
         "evidence_refs": [],
+        "rules_fired": [],
         "parse_failures": 0,
         "runtime_s": 0.0,
         "error_kind": error_kind,
@@ -374,6 +394,7 @@ def evaluate(
             output = _unknown_result("worker_crash", package)
         output.setdefault("verdicts", {})
         output.setdefault("fired_rule_ids", {})
+        output.setdefault("rules_fired", _rules_fired(output))
         output.setdefault("evidence_refs", [])
         output.setdefault("parse_failures", 0)
         output.setdefault("runtime_s", 0.0)

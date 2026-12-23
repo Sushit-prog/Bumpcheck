@@ -13,7 +13,7 @@ from typing import Any, Callable
 from packaging.version import InvalidVersion, Version
 
 from bumpcheck.baselines import semver_rule
-from bumpcheck.bench.eval import _label_records, correctness_flags
+from bumpcheck.bench.eval import _label_records, _rules_fired, correctness_flags
 from bumpcheck.bench.freeze import FreezeError, load_freeze
 from bumpcheck.bench.labels import (
     compute_agreement,
@@ -25,6 +25,7 @@ from bumpcheck.verdict import PIPELINE_VERSION, Verdict
 
 SYSTEMS = ("bumpcheck", "always_safe", "semver_rule")
 LABELS = ("BROKE", "OK")
+RULE_ORDER = tuple(f"R{index}" for index in range(11)) + ("E1",)
 BOOTSTRAP_RESAMPLES = 1000
 BOOTSTRAP_SEED = 0
 
@@ -261,6 +262,8 @@ def _fingerprints(records: list[dict[str, Any]]) -> list[str]:
 
 
 def _fired_rules(record: dict[str, Any], system: str) -> set[str]:
+    if system == "bumpcheck":
+        return set(_rules_fired(record))
     fired = record.get("fired_rule_ids")
     if not isinstance(fired, dict):
         return set()
@@ -281,6 +284,22 @@ def _rule_counts(records: list[dict[str, Any]]) -> list[list[str]]:
         tp = sum(1 for record in fires if record.get("label") == "BROKE")
         fp = sum(1 for record in fires if record.get("label") == "OK")
         rows.append([rule, str(len(fires)), str(tp), str(fp)])
+    return rows
+
+
+def _rule_label_rows(records: list[dict[str, Any]], split: str) -> list[list[str]]:
+    scored = [
+        record
+        for record in records
+        if record.get("label") in LABELS
+        and (split == "all" or str(record.get("split") or "dev") == split)
+    ]
+    rows: list[list[str]] = []
+    for rule in RULE_ORDER:
+        fires = [record for record in scored if rule in _fired_rules(record, "bumpcheck")]
+        broke = sum(1 for record in fires if record.get("label") == "BROKE")
+        ok = sum(1 for record in fires if record.get("label") == "OK")
+        rows.append([rule, str(broke), str(ok)])
     return rows
 
 
@@ -632,8 +651,20 @@ def render_report(
             if rule_rows
             else "_No rules fired._",
             "",
+            "## Rules by label",
+            "",
         ]
     )
+    all_joined, _ = _join_current_labels(records, labels)
+    for name in ("dev", "test", "all"):
+        lines.extend(
+            [
+                f"### {name}",
+                "",
+                _table(["rule", "BROKE", "OK"], _rule_label_rows(all_joined, name)),
+                "",
+            ]
+        )
 
     category_rows = _category_rows(selected, resamples=resamples)
     lines.extend(

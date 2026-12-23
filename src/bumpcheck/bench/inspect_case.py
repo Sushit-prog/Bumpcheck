@@ -20,6 +20,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import Version
 
 from bumpcheck.bench import github
+from bumpcheck.bench.eval import _rules_fired, load_results
 from bumpcheck.bench.github import (
     GitHubClient,
     GitHubError,
@@ -988,6 +989,32 @@ def _sibling_pr_lines(
     ]
 
 
+def _eval_rules_lines(candidate: dict[str, Any], directory: Path) -> list[str]:
+    case_id = str(candidate.get("case_id") or "")
+    records = load_results(Path(directory) / "eval" / "results.jsonl")
+    record = next((item for item in records if str(item.get("case_id")) == case_id), None)
+    if record is None:
+        return ["rules fired: unavailable (no eval result)"]
+    rules = _rules_fired(record)
+    lines = [f"rules fired: {', '.join(rules) if rules else 'none'}"]
+    grouped: dict[str, list[dict[str, Any]]] = {rule: [] for rule in rules}
+    refs = record.get("evidence_refs")
+    if isinstance(refs, list):
+        for ref in refs:
+            if isinstance(ref, dict):
+                grouped.setdefault(str(ref.get("rule_id") or "unknown"), []).append(ref)
+    for rule_id in sorted(grouped):
+        lines.append(f"rule {rule_id} evidence:")
+        for ref in grouped[rule_id]:
+            summary = str(ref.get("summary") or "")
+            location = ":".join(
+                str(part) for part in (ref.get("file"), ref.get("line")) if part is not None
+            )
+            suffix = f" ({location})" if location else ""
+            lines.append(f"- {ref.get('kind') or 'evidence'}: {summary}{suffix}")
+    return lines
+
+
 def _render_case_report(
     candidate: dict[str, Any],
     *,
@@ -1062,6 +1089,7 @@ def _render_case_report(
             also_dirs=also_dirs,
         )
     )
+    lines.extend(_eval_rules_lines(candidate, dir))
     return lines
 
 
